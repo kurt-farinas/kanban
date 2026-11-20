@@ -1156,7 +1156,8 @@ const PIPE_PREFIX = "The owner typed this on the kanban Sessions page. It reache
 // Where each session's messaging pipe and token are kept: files only, never MySQL. Tests define KANBAN_PIPE_DIR.
 function pipe_dir(): string
 {
-    return defined('KANBAN_PIPE_DIR') ? KANBAN_PIPE_DIR : getenv('LOCALAPPDATA') . '\kanban\pipes';
+    // Not under AppData: the Claude app is a packaged app, so its hooks' AppData writes land in a private copy Apache can't see.
+    return defined('KANBAN_PIPE_DIR') ? KANBAN_PIPE_DIR : getenv('USERPROFILE') . '\.kanban\pipes';
 }
 
 // The session's pipe file, or null for an id that could escape the folder.
