@@ -119,8 +119,7 @@ body.offline .card-actions { display: none; }
 }
 
 .bar-btn:hover, .bar-btn[aria-expanded="true"] { color: var(--text); border-color: var(--accent); }
-a.bar-btn { text-decoration: none; }
-/* Sessions waiting on the owner: amber like the backup chip. */
+/* Claude sessions waiting on the owner: amber like the backup chip. */
 .bar-btn-alert, .bar-btn-alert:hover { color: var(--warn); background: var(--warn-soft); border-color: var(--warn); }
 
 /* Search and quick filters; a pressed filter is filled so a remembered one is never missed. */
@@ -707,38 +706,3 @@ button:disabled { opacity: 0.6; cursor: default; }
 .section-row { display: flex; align-items: center; gap: 2px; margin-bottom: 4px; }
 .section-row input { flex: 1; min-width: 0; margin-right: 4px; }
 .section-add { align-self: flex-start; }
-
-/* Sessions page (sessions.php) */
-.sess-board { margin-left: auto; }
-.sess-error { margin: 0; padding: 6px 20px; font-size: 13px; color: #fff; background: var(--danger); }
-.sess-list { display: flex; flex-direction: column; gap: 12px; max-width: 920px; margin: 0 auto; padding: 20px; }
-.sess-empty { margin: 0; color: var(--muted); }
-.sess { padding: 12px 14px; background: var(--card); border: 1px solid var(--border); border-radius: 10px; overflow-wrap: anywhere; }
-.sess[data-state="needs_you"] { border-color: var(--warn); }
-.sess-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
-.sess-chip { padding: 1px 8px; font-size: 12px; color: var(--muted); border: 1px solid var(--border); border-radius: 8px; }
-.sess[data-state="needs_you"] .sess-chip { color: var(--warn); background: var(--warn-soft); border-color: var(--warn); }
-.sess[data-state="working"] .sess-chip { color: var(--accent); background: var(--accent-soft); border-color: var(--accent); }
-.sess-label { font-weight: 600; }
-.sess-since, .sess-reason, .sess-note, .sess-time { color: var(--muted); }
-.sess-reason { margin: 4px 0 0; }
-.sess-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 4px; font-size: 13px; color: var(--muted); }
-.sess-branch { padding: 0 6px; font: 12px ui-monospace, Consolas, monospace; background: var(--input); border: 1px solid var(--border); border-radius: 4px; }
-a.sess-pr { color: var(--accent); text-decoration: none; }
-a.sess-pr:hover { text-decoration: underline; }
-.sess-pr-state { display: inline-block; padding: 0 6px; font-size: 12px; color: var(--muted); border: 1px solid var(--border); border-radius: 8px; }
-.sess-pr-state[data-state="open"] { color: var(--accent); background: var(--accent-soft); border-color: var(--accent); }
-.sess-pr-state[data-state="merged"] { color: var(--warn); background: var(--warn-soft); border-color: var(--warn); }
-.sess-msg { margin-top: 8px; white-space: pre-wrap; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 12; overflow: hidden; }
-.sess-msg.sess-open { display: block; }
-.sess-more { margin-top: 4px; padding: 0; color: var(--accent); background: none; border: 0; cursor: pointer; }
-.sess-more:hover { text-decoration: underline; }
-.sess-turns { margin-top: 8px; color: var(--muted); }
-.sess-turns summary { cursor: pointer; }
-.sess-turns ol { margin: 6px 0 0; padding-left: 20px; }
-.sess-turns li { margin-bottom: 4px; }
-.sess-reply { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin-top: 10px; }
-.sess-reply textarea { flex: 1 1 100%; }
-.sess-reply .sess-note, .sess-reply .sess-hint, .sess-reply .sess-status { flex: 1 1 100%; margin: 0; }
-.sess-hint { color: var(--muted); font-size: 13px; }
-.sess-status.sess-fail { color: var(--danger); }

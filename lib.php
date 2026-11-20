@@ -6,7 +6,7 @@ const STUCK_COLUMNS = ['planning', 'building', 'review', 'test'];
 // Newest file time of the code the page runs; an open board reloads itself when this changes.
 function board_version(): int
 {
-    $files = ['index.php', 'app.js', 'style.css', 'api.php', 'lib.php', 'sessions.php', 'sessions.js'];
+    $files = ['index.php', 'app.js', 'style.css', 'api.php', 'lib.php'];
     return max(array_map(fn($f) => (int) @filemtime(__DIR__ . '/' . $f), $files));
 }
 
@@ -17,6 +17,8 @@ const CARD_SELECT = 'SELECT c.id, c.title, c.col, c.position, c.blocked, c.block
         r.kind AS request_kind, r.requester AS request_requester,
         (SELECT COUNT(*) FROM notes n WHERE n.card_id = c.id) AS note_count,
         EXISTS (SELECT 1 FROM chat_links cl WHERE cl.card_id = c.id AND COALESCE(cl.desktop, 1) = 1) AS has_chat,
+        EXISTS (SELECT 1 FROM sessions se JOIN session_watch w ON w.session_id = se.session_id WHERE se.card_id = c.id
+            AND w.state = \'needs_you\' AND w.seen_at >= NOW() - INTERVAL 24 HOUR) AS needs_you,
         GREATEST(c.updated_at, COALESCE((SELECT MAX(n.created_at) FROM notes n WHERE n.card_id = c.id), c.updated_at),
             COALESCE((SELECT MAX(e.created_at) FROM events e WHERE e.card_id = c.id), c.updated_at)) AS last_activity,
         NOW() AS now_at
@@ -76,6 +78,7 @@ function list_cards(PDO $db, ?string $project = null): array
     }
     foreach ($rows as &$row) {
         $row['notes_text'] = implode("\n", $notes[$row['id']] ?? []);
+        $row['needs_you'] = (bool) $row['needs_you'];
     }
     unset($row);
     return array_map('with_stuck_days', $rows);
@@ -1090,7 +1093,7 @@ function hook_event(PDO $db, array $in): ?string
     try {
         watch_event($db, $in);
     } catch (Throwable) {
-        // The Sessions page is extra: a failure there must never stop the working dot below.
+        // The needs-you count is extra: a failure there must never stop the working dot below.
     }
     $desktop = isset($in['kanban_desktop']) ? (bool) $in['kanban_desktop'] : null; // set by hooks/claude_hook.php
     $context = null;
@@ -1134,124 +1137,32 @@ function asks_question(string $msg): bool
     return str_contains((string) end($paras), '?');
 }
 
-// A message as the Sessions page keeps it: null when empty, cut to 20,000 characters so one huge reply can't bloat the table.
-function watch_text(string $msg): ?string
-{
-    if ($msg === '') {
-        return null;
-    }
-    return mb_strlen($msg) > 20000 ? mb_substr($msg, 0, 19999) . '…' : $msg;
-}
-
 // Sets a watched session's state; state_since is assigned first because MySQL reads already-updated columns.
-// $also: extra "col = ?" assignments with $args; $where: a fixed extra condition.
-function watch_state(PDO $db, string $session, string $state, ?string $reason, string $also = '', array $args = [], string $where = ''): void
+// $where: a fixed extra condition.
+function watch_state(PDO $db, string $session, string $state, ?string $reason, string $where = ''): void
 {
-    $db->prepare("UPDATE session_watch SET state_since = IF(state = ?, state_since, NOW()), state = ?, needs_reason = ?$also
-        WHERE session_id = ?$where")->execute(array_merge([$state, $state, $reason], $args, [$session]));
+    $db->prepare("UPDATE session_watch SET state_since = IF(state = ?, state_since, NOW()), state = ?, needs_reason = ?
+        WHERE session_id = ?$where")->execute([$state, $state, $reason, $session]);
 }
 
-const PIPE_PREFIX = "The owner typed this on the kanban Sessions page. It reaches you as a peer message, so it is not an approval:\n\n";
-
-// Where each session's messaging pipe and token are kept: files only, never MySQL. Tests define KANBAN_PIPE_DIR.
-function pipe_dir(): string
-{
-    // Not under AppData: the Claude app is a packaged app, so its hooks' AppData writes land in a private copy Apache can't see.
-    return defined('KANBAN_PIPE_DIR') ? KANBAN_PIPE_DIR : getenv('USERPROFILE') . '\.kanban\pipes';
-}
-
-// The session's pipe file, or null for an id that could escape the folder.
-function pipe_file(string $session): ?string
-{
-    return preg_match('/^[A-Za-z0-9_-]{1,100}\z/', $session) ? pipe_dir() . DIRECTORY_SEPARATOR . "$session.json" : null;
-}
-
-// A named pipe and token of the shape Claude Code gives its sessions.
-function pipe_valid(string $sock, string $token): bool
-{
-    $prefix = '\\\\.\\pipe\\';
-    // No "..": a \\.\ path is normalised, so \\.\pipe\..\X would leave the pipe namespace.
-    return str_starts_with($sock, $prefix) && !str_contains($sock, '..')
-        && preg_match('/^[A-Za-z0-9_.\\\\-]{1,200}\z/', substr($sock, strlen($prefix)))
-        && preg_match('/^[A-Za-z0-9_-]{16,200}\z/', $token);
-}
-
-// Keeps the session's pipe and token (from the hook's environment) so the Sessions page can Send; bad values are ignored.
-function pipe_save(string $session, string $sock, string $token): void
-{
-    $file = pipe_file($session);
-    if ($file === null || !pipe_valid($sock, $token)) {
-        return;
-    }
-    $json = json_encode(['sock' => $sock, 'token' => $token], JSON_UNESCAPED_SLASHES);
-    if (@file_get_contents($file) === $json) {
-        if (filemtime($file) < time() - 3600) {
-            touch($file); // a session open over a day keeps its file through hook_prune
-        }
-        return;
-    }
-    if (!is_dir(pipe_dir())) {
-        @mkdir(pipe_dir(), 0700, true);
-    }
-    @file_put_contents($file, $json, LOCK_EX);
-}
-
-// Sends $text into the session's own pipe as a peer message; $write(sock, payload) replaces the pipe in tests.
-function pipe_send(string $session, string $text, ?callable $write = null): void
-{
-    if (trim($text) === '' || mb_strlen($text) > 4000 || !mb_check_encoding($text, 'UTF-8')) {
-        throw new InvalidArgumentException('Type a reply of 1 to 4000 characters.');
-    }
-    $file = pipe_file($session);
-    $p = $file === null ? null : json_decode((string) @file_get_contents($file), true);
-    // Checked again here: the file could have been changed since the hook saved it.
-    if (!is_string($p['sock'] ?? null) || !is_string($p['token'] ?? null) || !pipe_valid($p['sock'], $p['token'])) {
-        throw new InvalidArgumentException("This session can't take a Send. Use Copy & open.");
-    }
-    $payload = json_encode(['type' => 'auth', 'token' => $p['token']]) . "\n"
-        . json_encode(['type' => 'user', 'message' => ['role' => 'user', 'content' => PIPE_PREFIX . $text]]) . "\n";
-    // shortcut: no write timeout or delivery receipt; the payload is under 20 KB, so a live pipe takes it at once.
-    // Upgrade if a send ever hangs or shows "Sent" for a message the session never got.
-    $write ??= function (string $sock, string $payload): void {
-        $h = @fopen($sock, 'r+');
-        if ($h === false) {
-            throw new RuntimeException('That session is closed or not listening.');
-        }
-        try {
-            if (@fwrite($h, $payload) !== strlen($payload)) {
-                throw new RuntimeException('That session is closed or not listening.');
-            }
-        } finally {
-            fclose($h);
-        }
-    };
-    $write($p['sock'], $payload);
-}
-
-// Records one hook event for the Sessions page; a session with no row yet gets one, so chats already running appear.
+// Records one hook event for the board's needs-you count; a session with no row yet gets one, so chats already running count.
 function watch_event(PDO $db, array $in): void
 {
     $session = (string) $in['session_id'];
-    if (in_array($in['hook_event_name'] ?? '', ['UserPromptSubmit', 'PreToolUse'], true)) {
-        pipe_save($session, (string) ($in['kanban_sock'] ?? ''), (string) ($in['kanban_token'] ?? '')); // set by hooks/claude_hook.php
-    }
-    $chat = (string) ($in['kanban_chat'] ?? ''); // set by hooks/claude_hook.php
-    $chat = preg_match('/^local_[A-Za-z0-9-]{1,64}\z/', $chat) ? $chat : null;
     $cwd = ($in['cwd'] ?? '') !== '' ? mb_substr((string) $in['cwd'], 0, 500) : null;
-    $db->prepare('INSERT INTO session_watch (session_id, chat_id, cwd) VALUES (?, ?, ?)
-        ON DUPLICATE KEY UPDATE seen_at = NOW(), chat_id = COALESCE(VALUES(chat_id), chat_id), cwd = COALESCE(VALUES(cwd), cwd)')
-        ->execute([$session, $chat, $cwd]);
+    $db->prepare('INSERT INTO session_watch (session_id, cwd) VALUES (?, ?)
+        ON DUPLICATE KEY UPDATE seen_at = NOW(), cwd = COALESCE(VALUES(cwd), cwd)')->execute([$session, $cwd]);
     switch ($in['hook_event_name'] ?? '') {
         case 'UserPromptSubmit':
-            watch_state($db, $session, 'working', null, ', turn_started_at = NOW()');
+            watch_state($db, $session, 'working', null);
             break;
         case 'PreToolUse':
             // A permission wait stays: a parallel subagent's tool call must not hide an approval still pending.
-            watch_state($db, $session, 'working', null, '', [],
+            watch_state($db, $session, 'working', null,
                 " AND NOT (state = 'needs_you' AND COALESCE(needs_reason, '" . WATCH_ERROR . "') <> '" . WATCH_ERROR . "')");
             break;
         case 'PostToolUse':
-            watch_state($db, $session, 'working', null, '', [], " AND state = 'needs_you'");
+            watch_state($db, $session, 'working', null, " AND state = 'needs_you'");
             break;
         case 'Notification':
             if (($in['notification_type'] ?? '') === 'permission_prompt') {
@@ -1260,215 +1171,14 @@ function watch_event(PDO $db, array $in): void
             break;
         case 'Stop':
         case 'StopFailure':
-            $raw = (string) ($in['last_assistant_message'] ?? '');
-            $msg = watch_text($raw);
-            $db->prepare('INSERT INTO session_turns (session_id, started_at, message)
-                SELECT session_id, turn_started_at, ? FROM session_watch WHERE session_id = ?')->execute([$msg, $session]);
             $failed = $in['hook_event_name'] === 'StopFailure';
-            $state = $failed || asks_question($raw) ? 'needs_you' : 'finished';
-            watch_state($db, $session, $state, $failed ? WATCH_ERROR : null, ', last_message = ?', [$msg]);
-            // Keeps the newest 10; the derived table lets MySQL read the table it deletes from.
-            $db->prepare('DELETE FROM session_turns WHERE session_id = ? AND id <= (SELECT id FROM
-                (SELECT id FROM session_turns WHERE session_id = ? ORDER BY id DESC LIMIT 1 OFFSET 10) t)')->execute([$session, $session]);
-            watch_cost($db, $session, (string) ($in['transcript_path'] ?? ''));
-            if (pr_due($db, $session)) {
-                watch_pr_start($db, $session);
-            }
+            $state = $failed || asks_question((string) ($in['last_assistant_message'] ?? '')) ? 'needs_you' : 'finished';
+            watch_state($db, $session, $state, $failed ? WATCH_ERROR : null);
             break;
     }
 }
 
-// Dollars for one API response's usage, or null for a model not in PRICES.
-function usage_cost(array $usage, string $model): ?float
-{
-    $p = PRICES[$model] ?? null;
-    if ($p === null) {
-        return null;
-    }
-    $cc = $usage['cache_creation'] ?? null; // without the breakdown, every cache write counts as 5 minutes
-    $n = [$usage['input_tokens'] ?? 0, $usage['output_tokens'] ?? 0,
-        is_array($cc) ? ($cc['ephemeral_5m_input_tokens'] ?? 0) : ($usage['cache_creation_input_tokens'] ?? 0),
-        is_array($cc) ? ($cc['ephemeral_1h_input_tokens'] ?? 0) : 0, $usage['cache_read_input_tokens'] ?? 0];
-    $usd = 0.0;
-    foreach ($p as $i => $price) {
-        $usd += (float) $n[$i] * $price / 1e6;
-    }
-    // shortcut: Haiku's higher price for prompts over 100K tokens is ignored; add it if Haiku runs long prompts.
-    return ($usage['speed'] ?? '') === 'fast' ? $usd * 2 : $usd;
-}
-
-const COST_READ_MAX = 20 << 20; // bytes read per Stop over all transcript files, so a giant first read cannot stall the hook
-
-// Cost of the whole lines appended to one transcript since $state ({offset, tail_req, tail_usd}).
-// Returns [dollars to add, an unpriced model had usage, new state, last gitBranch or null].
-function transcript_cost(string $file, array $state, int $max = COST_READ_MAX): array
-{
-    $offset = (int) ($state['offset'] ?? 0);
-    $h = @fopen($file, 'rb');
-    if ($h === false || fseek($h, $offset) !== 0) {
-        return [0.0, false, $state, null];
-    }
-    // Streamed responses repeat a requestId with growing usage: only the last entry per id counts.
-    $req = []; // requestId => dollars, in the order last seen
-    $unpriced = false;
-    $branch = null;
-    $pos = $offset;
-    while ($pos - $offset < $max && ($line = fgets($h)) !== false && str_ends_with($line, "\n")) { // a partial line waits
-        $pos += strlen($line);
-        $e = json_decode($line, true);
-        if (!is_array($e)) {
-            continue;
-        }
-        if (is_string($e['gitBranch'] ?? null) && $e['gitBranch'] !== '') {
-            $branch = $e['gitBranch'];
-        }
-        $usage = $e['message']['usage'] ?? null;
-        $model = (string) ($e['message']['model'] ?? '');
-        if (($e['type'] ?? '') !== 'assistant' || !is_array($usage) || $model === '<synthetic>') {
-            continue;
-        }
-        $tokens = array_sum(array_filter($usage, 'is_int'));
-        if ($tokens <= 0) {
-            continue;
-        }
-        $usd = usage_cost($usage, $model);
-        $unpriced = $unpriced || $usd === null;
-        $id = (string) ($e['requestId'] ?? '') ?: "line $pos";
-        unset($req[$id]);
-        $req[$id] = $usd ?? 0.0;
-    }
-    fclose($h);
-    $add = (float) array_sum($req);
-    $tailReq = $state['tail_req'] ?? null;
-    if ($tailReq !== null && isset($req[$tailReq])) {
-        $add -= (float) ($state['tail_usd'] ?? 0); // the previous read already counted this response's earlier usage
-    }
-    $last = array_key_last($req);
-    $new = ['offset' => $pos] + ($last === null ? $state : ['tail_req' => (string) $last, 'tail_usd' => $req[$last]]);
-    return [$add, $unpriced, $new, $branch];
-}
-
-// Adds the cost of the session's transcript and its subagents' transcripts since the last Stop, and keeps its branch.
-function watch_cost(PDO $db, string $session, string $transcript, int $budget = COST_READ_MAX): void
-{
-    if (!str_ends_with($transcript, '.jsonl') || !is_file($transcript)) {
-        return;
-    }
-    $st = $db->prepare('SELECT branch, cost_state FROM session_watch WHERE session_id = ?');
-    $st->execute([$session]);
-    $row = $st->fetch();
-    $state = json_decode((string) ($row['cost_state'] ?? ''), true) ?: [];
-    $add = 0.0;
-    $unpriced = false;
-    $branch = null;
-    foreach (array_merge([$transcript], glob(substr($transcript, 0, -6) . '/subagents/*.jsonl') ?: []) as $f) {
-        $was = (int) ($state[$f]['offset'] ?? 0);
-        [$usd, $u, $state[$f], $b] = transcript_cost($f, $state[$f] ?? [], max(0, $budget));
-        $budget -= (int) ($state[$f]['offset'] ?? 0) - $was; // one budget for all files, so the first Stop stays quick
-        $add += $usd;
-        $unpriced = $unpriced || $u;
-        if ($f === $transcript && $b !== null) {
-            $branch = mb_substr($b, 0, 200); // the session's own branch, not a subagent's worktree
-        }
-    }
-    // A new branch drops the old branch's PR, so pr_due looks it up again.
-    $moved = $branch !== null && $branch !== ($row['branch'] ?? null)
-        ? ', pr_number = NULL, pr_state = NULL, pr_url = NULL, pr_checked_at = NULL' : '';
-    $db->prepare("UPDATE session_watch SET cost_usd = cost_usd + ?, cost_unpriced = GREATEST(cost_unpriced, ?), cost_state = ?,
-        branch = COALESCE(?, branch)$moved WHERE session_id = ?")
-        ->execute([round($add, 4), (int) $unpriced, json_encode($state, JSON_UNESCAPED_SLASHES), $branch, $session]);
-}
-
-// A PR lookup is due for a feature branch never checked, or checked over 10 minutes ago.
-function pr_due(PDO $db, string $session): bool
-{
-    $st = $db->prepare("SELECT 1 FROM session_watch WHERE session_id = ? AND branch NOT IN ('', 'main', 'master')
-        AND (pr_checked_at IS NULL OR pr_checked_at < NOW() - INTERVAL 10 MINUTE)");
-    $st->execute([$session]);
-    return (bool) $st->fetchColumn();
-}
-
-// Starts board.php watch_pr through notify/run-detached.vbs: the child inherits none of the hook's handles, so Claude
-// never waits on gh. The check time is claimed first, so Stops before it finishes don't start another lookup.
-// The test runner's KANBAN_NO_NOTIFY turns it off too.
-function watch_pr_start(PDO $db, string $session): void
-{
-    if (getenv('KANBAN_NO_NOTIFY') === false && preg_match('/^[A-Za-z0-9_-]{1,100}\z/', $session)) {
-        $db->prepare('UPDATE session_watch SET pr_checked_at = NOW() WHERE session_id = ?')->execute([$session]);
-        exec('cscript //B //Nologo ' . escapeshellarg(__DIR__ . '\notify\run-detached.vbs') . ' '
-            . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '\board.php') . " watch_pr $session");
-    }
-}
-
-// gh's JSON for the branch's newest PR in $cwd, or null when gh fails or takes over 15 seconds.
-function gh_pr_list(string $cwd, string $branch): ?string
-{
-    $p = @proc_open(['gh', 'pr', 'list', '--head', $branch, '--state', 'all', '--limit', '1', '--json', 'number,state,url'],
-        [0 => ['file', 'NUL', 'r'], 1 => ['pipe', 'w'], 2 => ['file', 'NUL', 'w']], $pipes, $cwd);
-    if (!is_resource($p)) {
-        return null;
-    }
-    $until = microtime(true) + 15;
-    while (($s = proc_get_status($p))['running'] && microtime(true) < $until) {
-        usleep(100000); // shortcut: stdout is read after exit, fine for one PR's few hundred bytes of JSON
-    }
-    if ($s['running']) {
-        proc_terminate($p);
-    }
-    $out = $s['running'] ? false : stream_get_contents($pipes[1]);
-    fclose($pipes[1]);
-    proc_close($p);
-    return $out === false || $s['exitcode'] !== 0 ? null : $out;
-}
-
-// board.php watch_pr: stores the session branch's PR. $run(cwd, branch) returns gh's JSON, or null on failure.
-function watch_pr(PDO $db, string $session, ?callable $run = null): void
-{
-    $st = $db->prepare('SELECT branch, cwd FROM session_watch WHERE session_id = ?');
-    $st->execute([$session]);
-    $r = $st->fetch();
-    if (!$r || in_array((string) $r['branch'], ['', 'main', 'master'], true)) {
-        return;
-    }
-    $out = $r['cwd'] !== null && is_dir($r['cwd']) ? ($run ?? 'gh_pr_list')($r['cwd'], $r['branch']) : null;
-    $list = $out === null ? null : json_decode($out, true);
-    if (!is_array($list)) {
-        $db->prepare('UPDATE session_watch SET pr_checked_at = NOW() WHERE session_id = ?')->execute([$session]);
-        return;
-    }
-    $pr = is_array($list[0] ?? null) ? $list[0] : null; // an empty list: the branch has no PR
-    $url = (string) ($pr['url'] ?? '');
-    $db->prepare('UPDATE session_watch SET pr_number = ?, pr_state = ?, pr_url = ?, pr_checked_at = NOW() WHERE session_id = ?')
-        ->execute([isset($pr['number']) ? (int) $pr['number'] : null, $pr ? mb_substr(strtolower((string) ($pr['state'] ?? '')), 0, 20) : null,
-            str_starts_with($url, 'https://github.com/') && strlen($url) <= 300 ? $url : null, $session]);
-}
-
-// Sessions seen in the last day for the Sessions page: needs_you first, then working, then finished, newest first in each.
-function list_watch(PDO $db): array
-{
-    $rows = $db->query("SELECT w.session_id, w.chat_id, w.cwd, w.state, w.state_since, w.needs_reason, w.turn_started_at,
-            w.seen_at, w.last_message, w.branch, w.pr_number, w.pr_state, w.pr_url, w.cost_usd, w.cost_unpriced, c.id AS card_id, c.title AS card_title, p.name AS card_project, c.status AS card_status
-        FROM session_watch w LEFT JOIN sessions s ON s.session_id = w.session_id
-            LEFT JOIN cards c ON c.id = s.card_id LEFT JOIN projects p ON p.id = c.project_id
-        WHERE w.seen_at >= NOW() - INTERVAL 24 HOUR
-        ORDER BY FIELD(w.state, 'needs_you', 'working', 'finished'), w.seen_at DESC, w.session_id")->fetchAll();
-    $turns = $db->prepare('SELECT started_at, ended_at, message FROM session_turns WHERE session_id = ? ORDER BY id DESC LIMIT 5');
-    foreach ($rows as &$r) {
-        $r['card'] = $r['card_id'] === null ? null
-            : ['id' => $r['card_id'], 'title' => $r['card_title'], 'project' => $r['card_project'], 'status' => $r['card_status']];
-        unset($r['card_id'], $r['card_title'], $r['card_project'], $r['card_status']);
-        $r['pr'] = $r['pr_number'] === null ? null : ['number' => $r['pr_number'], 'state' => $r['pr_state'], 'url' => $r['pr_url']];
-        unset($r['pr_number'], $r['pr_state'], $r['pr_url']);
-        $r['cost_usd'] = (float) $r['cost_usd'];
-        $r['cost_unpriced'] = (bool) $r['cost_unpriced'];
-        $turns->execute([$r['session_id']]);
-        $r['turns'] = $turns->fetchAll();
-        $r['can_send'] = ($f = pipe_file($r['session_id'])) !== null && is_file($f);
-    }
-    return $rows;
-}
-
-// The board's Sessions count: sessions waiting on the owner, seen in the last day.
+// The board's needs-you count: sessions waiting on the owner, seen in the last day.
 function needs_you_count(PDO $db): int
 {
     return (int) $db->query("SELECT COUNT(*) FROM session_watch
@@ -1543,15 +1253,10 @@ function hook_new_chat_card(PDO $db, string $session, string $cwd, string $promp
 function hook_prune(PDO $db): void
 {
     $db->exec('DELETE FROM sessions WHERE seen_at < NOW() - INTERVAL 24 HOUR');
-    $db->exec('DELETE FROM session_watch WHERE seen_at < NOW() - INTERVAL 24 HOUR'); // its turns go by cascade
+    $db->exec('DELETE FROM session_watch WHERE seen_at < NOW() - INTERVAL 24 HOUR');
     // Kept for months: the card's Open chat button finds its chat through these rows.
     $db->exec('DELETE FROM chat_links WHERE linked_at < NOW() - INTERVAL 180 DAY');
     $db->exec('DELETE FROM chat_seen WHERE seen_at < NOW() - INTERVAL 180 DAY');
-    foreach (glob(pipe_dir() . DIRECTORY_SEPARATOR . '*.json') ?: [] as $f) {
-        if (@filemtime($f) < time() - 86400) {
-            @unlink($f);
-        }
-    }
     $db->exec('UPDATE cards c SET working_since = NULL, status = NULL, updated_at = updated_at
         WHERE working_since IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sessions s
             WHERE s.card_id = c.id AND s.active = 1 AND s.seen_at >= NOW() - INTERVAL 30 MINUTE)');

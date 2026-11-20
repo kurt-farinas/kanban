@@ -95,36 +95,14 @@ CREATE TABLE chat_seen (
     seen_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- One row per Claude session for the Sessions page: its state, last message and desktop chat id (dropped after a day unseen).
+-- One row per Claude session for the board's needs-you count: its state (dropped after a day unseen).
 CREATE TABLE session_watch (
     session_id VARCHAR(100) PRIMARY KEY,
-    chat_id VARCHAR(80) NULL,            -- desktop chat id local_…, NULL for terminal sessions
     cwd VARCHAR(500) NULL,
     state ENUM('working','needs_you','finished') NOT NULL DEFAULT 'working',
     state_since TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     needs_reason VARCHAR(200) NULL,      -- permission prompt text or 'The turn ended on an error'
-    turn_started_at TIMESTAMP NULL DEFAULT NULL,
-    seen_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    last_message MEDIUMTEXT NULL,
-    branch VARCHAR(200) NULL,            -- last gitBranch in the transcript
-    pr_number INT NULL,
-    pr_state VARCHAR(20) NULL,           -- open, merged or closed (gh pr list)
-    pr_url VARCHAR(300) NULL,
-    pr_checked_at TIMESTAMP NULL DEFAULT NULL,
-    cost_usd DECIMAL(10,4) NOT NULL DEFAULT 0, -- estimate from transcript token counts
-    cost_unpriced TINYINT NOT NULL DEFAULT 0,  -- a model not in PRICES had usage
-    cost_state MEDIUMTEXT NULL           -- JSON {file: {offset, tail_req, tail_usd}}; never sent to the page
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-
--- The last 10 ended turns per watched session.
-CREATE TABLE session_turns (
-    id INT AUTO_INCREMENT PRIMARY KEY,
-    session_id VARCHAR(100) NOT NULL,
-    started_at TIMESTAMP NULL DEFAULT NULL,
-    ended_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    message MEDIUMTEXT NULL,
-    INDEX (session_id, id),
-    FOREIGN KEY (session_id) REFERENCES session_watch(session_id) ON DELETE CASCADE
+    seen_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- Last DEPLOYMENTS.md mtime and size parsed per file.

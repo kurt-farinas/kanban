@@ -563,7 +563,7 @@ const quickButtons = [...document.querySelectorAll('[data-quick]')];
 const noMatch = document.getElementById('no-match');
 const FILTERS_KEY = 'kanban.filters'; // localStorage: the quick filters, per viewer
 const SEARCH_KEY = 'kanban.search'; // sessionStorage: the search text, only across an auto-reload
-const QUICK = { blocked: c => !!c.blocked, stuck: c => c.stuck_days > 0, working: isWorking };
+const QUICK = { blocked: c => !!c.blocked, stuck: c => c.stuck_days > 0, working: isWorking, needs_you: c => c.needs_you };
 const quickOn = new Set((() => {
     try {
         const keys = JSON.parse(localStorage.getItem(FILTERS_KEY));
@@ -747,13 +747,15 @@ function render(data) {
     fillProjects(data.projects);
     cards = new Map(data.cards.map(c => [String(c.id), c]));
     pruneExpanded(data.cards, filter.value === '');
+    // Claude sessions waiting on the owner; a filter left on drops once none are, as its button hides.
+    const needsYou = document.getElementById('needs-you');
+    needsYou.hidden = !(data.needs_you > 0);
+    needsYou.textContent = `Needs you · ${data.needs_you}`;
+    if (needsYou.hidden && quickOn.delete('needs_you')) syncQuick();
     paint();
     noticeBlocks(data.cards);
     noticeWorking(data.cards);
     showBackup(data.backup);
-    const sessions = document.getElementById('sessions-link');
-    sessions.textContent = data.needs_you > 0 ? `Sessions · ${data.needs_you}` : 'Sessions';
-    sessions.classList.toggle('bar-btn-alert', data.needs_you > 0);
 }
 
 // Warns when the newest backup is 2+ days old (by this browser's date) or never reached the copy folder.

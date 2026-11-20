@@ -65,7 +65,7 @@ A card shows a pulsing dot while a Claude Code session works on it. Claude Code 
 }
 ```
 
-The same events also fill the **Sessions** page (`sessions.php`, the Sessions button on the top bar): every Claude session seen in the last day, with its state (working, needs you, finished), its last message and recent turns, and a reply box that copies your text and opens the chat. The Notification entry marks a session that waits for a permission. Needs `migrations/011_session_watch.sql`.
+The same events also keep the **Needs you** count on the top bar: how many Claude sessions seen in the last day wait on you (a question at the end of a reply, a failed turn, or a permission prompt, which the Notification entry reports). Click it to show only the cards those sessions work on. Needs `migrations/011_session_watch.sql`, `012` and `013`.
 
 A new desktop chat started inside a project's folder (or a worktree in it), not from the board, gets a card of its own on its first message: titled from that message, in To do, linked to the chat. The hook tells Claude the card number so it renames and uses that card instead of adding another. Each chat gets this once, even if you delete the card. Needs `migrations/010_chat_seen.sql`.
 

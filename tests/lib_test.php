@@ -3,10 +3,6 @@
 require dirname(__DIR__) . '/config.php';
 require dirname(__DIR__) . '/lib.php';
 putenv('KANBAN_NO_NOTIFY=1');
-// Pipe files go to a temp folder made here and removed at the end: the tests never touch a real pipe or its file.
-define('KANBAN_PIPE_DIR', sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'kanban_pipes_test_' . getmypid());
-@mkdir(KANBAN_PIPE_DIR);
-const T_PIPE = '\\\\.\\pipe\\LOCAL\\claude-msg.1'; // a pipe name only; no test ever opens it
 
 function ok(bool $cond, string $msg): void
 {
@@ -149,29 +145,10 @@ function watch(PDO $db, array $e): void
     hook_event($db, ['session_id' => 'w1'] + $e);
 }
 
-// Fixture transcripts for the extra: tests, in a temp folder made here and removed after each test.
-define('COST_TEST_DIR', sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'kanban_cost_test_' . getmypid());
-
-function cost_file(string $name, string $body): string
+// The watch tests' session row.
+function wrow(PDO $db): array
 {
-    $f = COST_TEST_DIR . "/$name";
-    @mkdir(dirname($f), 0777, true);
-    file_put_contents($f, $body);
-    return $f;
-}
-
-function cost_clean(): void
-{
-    array_map('unlink', array_merge(glob(COST_TEST_DIR . '/*.jsonl') ?: [], glob(COST_TEST_DIR . '/*/subagents/*.jsonl') ?: []));
-    array_map('rmdir', array_merge(glob(COST_TEST_DIR . '/*/subagents') ?: [], glob(COST_TEST_DIR . '/*', GLOB_ONLYDIR) ?: []));
-    @rmdir(COST_TEST_DIR);
-}
-
-// One assistant transcript line; Opus output is $20 per million, so 100000 tokens cost $2.
-function aline(string $req, int $out, string $model = 'claude-opus-5-5', string $branch = 'main'): string
-{
-    return json_encode(['type' => 'assistant', 'requestId' => $req, 'gitBranch' => $branch,
-        'message' => ['model' => $model, 'usage' => ['input_tokens' => 0, 'output_tokens' => $out]]]) . "\n";
+    return $db->query("SELECT state, needs_reason, state_since FROM session_watch WHERE session_id = 'w1'")->fetch();
 }
 
 $tests = [
@@ -714,70 +691,45 @@ $tests = [
         ok($c['working_since'] === null && $c['status'] === null, 'dot or status left on');
     },
     'watch: question stops as needs_you' => function (PDO $db) {
-        watch($db, ['hook_event_name' => 'UserPromptSubmit', 'prompt' => 'hi', 'kanban_chat' => 'local_abc']);
+        watch($db, ['hook_event_name' => 'UserPromptSubmit', 'prompt' => 'hi']);
         watch($db, ['hook_event_name' => 'Stop', 'last_assistant_message' => "Done.\n\nWhich one, A or B?"]);
-        $w = list_watch($db)[0];
-        ok($w['state'] === 'needs_you' && $w['chat_id'] === 'local_abc', json_encode($w));
-        ok($w['last_message'] === "Done.\n\nWhich one, A or B?" && count($w['turns']) === 1, json_encode($w));
+        ok(wrow($db)['state'] === 'needs_you', json_encode(wrow($db)));
         ok(needs_you_count($db) === 1, 'count ' . needs_you_count($db));
     },
     'watch: plain stop is finished' => function (PDO $db) {
         watch($db, ['hook_event_name' => 'Stop', 'last_assistant_message' => 'All tests pass.']);
-        ok(list_watch($db)[0]['state'] === 'finished', list_watch($db)[0]['state']);
+        ok(wrow($db)['state'] === 'finished', wrow($db)['state']);
         ok(needs_you_count($db) === 0, 'count ' . needs_you_count($db));
     },
     'watch: question mid-message only' => function (PDO $db) {
         watch($db, ['hook_event_name' => 'Stop', 'last_assistant_message' => "Why? Because.\n\nAll done."]);
-        ok(list_watch($db)[0]['state'] === 'finished', list_watch($db)[0]['state']);
+        ok(wrow($db)['state'] === 'finished', wrow($db)['state']);
     },
     'watch: permission prompt then tool' => function (PDO $db) {
         $ask = 'Claude needs your permission to use Bash';
         watch($db, ['hook_event_name' => 'Notification', 'notification_type' => 'permission_prompt', 'message' => $ask]);
-        $w = list_watch($db)[0];
+        $w = wrow($db);
         ok($w['state'] === 'needs_you' && $w['needs_reason'] === $ask, json_encode($w));
         watch($db, ['hook_event_name' => 'PostToolUse']);
-        $w = list_watch($db)[0];
+        $w = wrow($db);
         ok($w['state'] === 'working' && $w['needs_reason'] === null, json_encode($w));
     },
     'watch: stop failure' => function (PDO $db) {
         watch($db, ['hook_event_name' => 'StopFailure']);
-        $w = list_watch($db)[0];
+        $w = wrow($db);
         ok($w['state'] === 'needs_you' && $w['needs_reason'] === 'The turn ended on an error', json_encode($w));
-    },
-    'watch: keeps 10 turns, lists 5' => function (PDO $db) {
-        for ($i = 1; $i <= 12; $i++) {
-            watch($db, ['hook_event_name' => 'Stop', 'last_assistant_message' => "m$i"]);
-        }
-        ok($db->query('SELECT COUNT(*) FROM session_turns')->fetchColumn() == 10, 'turns not capped at 10');
-        $t = list_watch($db)[0]['turns'];
-        ok(count($t) === 5 && array_column($t, 'message') === ['m12', 'm11', 'm10', 'm9', 'm8'], json_encode($t));
-    },
-    'watch: card joined' => function (PDO $db) {
-        $id = add_card($db, 'A', 'Alpha', 'user');
-        watch($db, ['hook_event_name' => 'UserPromptSubmit', 'prompt' => "Build card #$id (Alpha): A"]);
-        $c = list_watch($db)[0]['card'];
-        ok($c['id'] === $id && $c['title'] === 'A' && $c['project'] === 'Alpha', json_encode($c));
-    },
-    'watch: bad chat id ignored' => function (PDO $db) {
-        watch($db, ['hook_event_name' => 'UserPromptSubmit', 'prompt' => 'hi', 'kanban_chat' => 'local_<b>']);
-        ok(list_watch($db)[0]['chat_id'] === null, json_encode(list_watch($db)[0]));
-    },
-    'watch: long message cut' => function (PDO $db) {
-        watch($db, ['hook_event_name' => 'Stop', 'last_assistant_message' => str_repeat('a', 20005)]);
-        $m = list_watch($db)[0]['last_message'];
-        ok(mb_strlen($m) === 20000 && str_ends_with($m, '…'), 'length ' . mb_strlen($m));
     },
     'watch: question at end of long message' => function (PDO $db) {
         watch($db, ['hook_event_name' => 'Stop', 'last_assistant_message' => str_repeat('a', 20005) . "\n\nShall I go on, A or B?"]);
-        ok(list_watch($db)[0]['state'] === 'needs_you', list_watch($db)[0]['state']);
+        ok(wrow($db)['state'] === 'needs_you', wrow($db)['state']);
     },
     'watch: state_since moves only on a state change' => function (PDO $db) {
         watch($db, ['hook_event_name' => 'UserPromptSubmit', 'prompt' => 'hi']);
         $db->exec("UPDATE session_watch SET state_since = '2020-01-01 00:00:00'");
         watch($db, ['hook_event_name' => 'PreToolUse']);
-        ok(list_watch($db)[0]['state_since'] === '2020-01-01 00:00:00', 'same state moved it');
+        ok(wrow($db)['state_since'] === '2020-01-01 00:00:00', 'same state moved it');
         watch($db, ['hook_event_name' => 'Stop', 'last_assistant_message' => 'Done.']);
-        ok(list_watch($db)[0]['state_since'] !== '2020-01-01 00:00:00', 'state change kept it');
+        ok(wrow($db)['state_since'] !== '2020-01-01 00:00:00', 'state change kept it');
     },
     'watch: a failed record keeps the working dot' => function (PDO $db) {
         $id = add_card($db, 'A', 'Alpha', 'user');
@@ -787,85 +739,32 @@ $tests = [
         hook_event($db, $e + ['hook_event_name' => 'Stop']);
         ok(card($db, $id)['working_since'] === null, 'dot still on');
     },
-    'watch: chat id with a newline ignored' => function (PDO $db) {
-        watch($db, ['hook_event_name' => 'UserPromptSubmit', 'prompt' => 'hi', 'kanban_chat' => "local_abc\n"]);
-        ok(list_watch($db)[0]['chat_id'] === null, json_encode(list_watch($db)[0]));
-    },
     'watch: tool call after stop relights' => function (PDO $db) {
         watch($db, ['hook_event_name' => 'Stop', 'last_assistant_message' => 'All done.']);
         watch($db, ['hook_event_name' => 'PreToolUse']);
-        ok(list_watch($db)[0]['state'] === 'working', list_watch($db)[0]['state']);
+        ok(wrow($db)['state'] === 'working', wrow($db)['state']);
     },
     'watch: tool call keeps permission wait' => function (PDO $db) {
         $ask = 'Claude needs your permission to use Bash';
         watch($db, ['hook_event_name' => 'Notification', 'notification_type' => 'permission_prompt', 'message' => $ask]);
         watch($db, ['hook_event_name' => 'PreToolUse']);
-        $w = list_watch($db)[0];
+        $w = wrow($db);
         ok($w['state'] === 'needs_you' && $w['needs_reason'] === $ask, json_encode($w));
     },
     'watch: stop without message' => function (PDO $db) {
         watch($db, ['hook_event_name' => 'Stop']);
-        $w = list_watch($db)[0];
-        ok($w['state'] === 'finished' && $w['last_message'] === null && $w['turns'][0]['message'] === null, json_encode($w));
+        ok(wrow($db)['state'] === 'finished', wrow($db)['state']);
     },
-    'send: payload is the auth line then the user line' => function (PDO $db) {
-        $token = 'tok_ABCdef0123456789';
-        pipe_save('s1', T_PIPE, $token);
-        $got = [];
-        pipe_send('s1', "Use the blue one.\nThanks", function (string $sock, string $payload) use (&$got) {
-            $got = [$sock, $payload];
-        });
-        ok($got[0] === T_PIPE, "sock: {$got[0]}");
-        ok(str_ends_with($got[1], "\n") && count($lines = explode("\n", substr($got[1], 0, -1))) === 2, json_encode($got[1]));
-        ok(json_decode($lines[0], true) === ['type' => 'auth', 'token' => $token], $lines[0]);
-        $u = json_decode($lines[1], true);
-        $c = $u['message']['content'] ?? '';
-        ok($u['type'] === 'user' && $u['message']['role'] === 'user', $lines[1]);
-        ok(str_starts_with($c, 'The owner typed this on the kanban Sessions page.') && str_ends_with($c, "Use the blue one.\nThanks"), $c);
-    },
-    'send: bad session id or pipe writes no file' => function (PDO $db) {
-        pipe_save('../x', T_PIPE, 'tok_ABCdef0123456789');
-        pipe_save('s1', 'C:\\pipe\\x', 'tok_ABCdef0123456789');
-        pipe_save('s1', '\\\\.\\pipe\\..\\PhysicalDrive0', 'tok_ABCdef0123456789');
-        pipe_save('s1', T_PIPE, 'short');
-        ok(glob(KANBAN_PIPE_DIR . '/*') === [] && !is_file(dirname(KANBAN_PIPE_DIR) . '/x.json'), json_encode(glob(KANBAN_PIPE_DIR . '/*')));
-    },
-    'send: unknown session, empty or long text refused' => function (PDO $db) {
-        $never = function () { throw new Exception('wrote to a pipe'); };
-        throws(fn() => pipe_send('nope', 'hi', $never), 'no pipe file');
-        throws(fn() => pipe_send('../nope', 'hi', $never), 'bad id');
-        pipe_save('s1', T_PIPE, 'tok_ABCdef0123456789');
-        throws(fn() => pipe_send('s1', '', $never), 'empty');
-        throws(fn() => pipe_send('s1', " \n ", $never), 'blank');
-        throws(fn() => pipe_send('s1', str_repeat('a', 4001), $never), '4001 chars');
-        pipe_send('s1', str_repeat('é', 4000), function () {}); // 4000 is allowed
-    },
-    'send: a planted file with a bad pipe is refused' => function (PDO $db) {
-        file_put_contents(KANBAN_PIPE_DIR . '/w1.json', json_encode(['sock' => 'C:\\Windows\\win.ini', 'token' => str_repeat('a', 32)]));
-        $wrote = false;
-        throws(fn() => pipe_send('w1', 'hi', function () use (&$wrote) { $wrote = true; }), 'planted sock');
-        ok(!$wrote, 'wrote to a planted path');
-    },
-    'send: can_send without leaking the token' => function (PDO $db) {
-        watch($db, ['hook_event_name' => 'Stop']);
-        ok(list_watch($db)[0]['can_send'] === false, json_encode(list_watch($db)[0]));
-        pipe_save('w1', T_PIPE, 'tok_SECRET0123456789');
-        $json = json_encode($rows = list_watch($db));
-        ok($rows[0]['can_send'] === true, $json);
-        ok(!str_contains($json, 'tok_SECRET0123456789') && !str_contains($json, '"token"'), $json);
-    },
-    'send: the hook saves the pipe file, not the database' => function (PDO $db) {
-        watch($db, ['hook_event_name' => 'UserPromptSubmit', 'prompt' => 'hi', 'kanban_sock' => T_PIPE, 'kanban_token' => 'tok_ABCdef0123456789']);
-        $saved = (string) @file_get_contents(KANBAN_PIPE_DIR . DIRECTORY_SEPARATOR . 'w1.json');
-        ok(json_decode($saved, true) === ['sock' => T_PIPE, 'token' => 'tok_ABCdef0123456789'], $saved);
-        ok(!str_contains(json_encode($db->query('SELECT * FROM session_watch')->fetchAll()), 'tok_ABCdef'), 'token in MySQL');
-    },
-    'send: prune drops day-old pipe files' => function (PDO $db) {
-        pipe_save('old', T_PIPE, 'tok_ABCdef0123456789');
-        pipe_save('new', T_PIPE, 'tok_ABCdef0123456789');
-        touch(KANBAN_PIPE_DIR . '/old.json', time() - 86401);
-        hook_prune($db);
-        ok(!is_file(KANBAN_PIPE_DIR . '/old.json') && is_file(KANBAN_PIPE_DIR . '/new.json'), json_encode(glob(KANBAN_PIPE_DIR . '/*')));
+    'watch: a card needs you while its session does' => function (PDO $db) {
+        $id = add_card($db, 'A', 'Alpha', 'user');
+        $other = add_card($db, 'B', 'Alpha', 'user');
+        $flag = fn(int $card) => array_column(list_cards($db), 'needs_you', 'id')[$card];
+        watch($db, ['hook_event_name' => 'UserPromptSubmit', 'prompt' => "Build card #$id (Alpha): A"]);
+        ok($flag($id) === false, 'working session flagged');
+        watch($db, ['hook_event_name' => 'Stop', 'last_assistant_message' => 'Which one, A or B?']);
+        ok($flag($id) === true && $flag($other) === false, json_encode(array_column(list_cards($db), 'needs_you', 'id')));
+        $db->exec("UPDATE session_watch SET seen_at = NOW() - INTERVAL 25 HOUR");
+        ok($flag($id) === false, 'day-old session flagged');
     },
     'notify_command_escapes_and_caps' => function (PDO $db) {
         [$cmd, $env] = notify_command('Card #5 needs you', "-Pick \"A\" or é?\r\nNext line " . str_repeat('x', 300));
@@ -1446,100 +1345,6 @@ $tests = [
             }
         }
     },
-    'extra: one requestId counts once, at its last usage' => function (PDO $db) {
-        $f = cost_file('t.jsonl', aline('r1', 100000) . aline('r1', 200000) . aline('r2', 50000)); // $4 + $1
-        [$usd, $unpriced] = transcript_cost($f, []);
-        ok(abs($usd - 5.0) < 1e-9 && !$unpriced, "usd $usd");
-    },
-    'extra: second read equals one read' => function (PDO $db) {
-        $f = cost_file('t.jsonl', aline('r1', 100000) . aline('r2', 100000));
-        [$first, , $state] = transcript_cost($f, []);
-        file_put_contents($f, aline('r2', 300000) . aline('r3', 50000), FILE_APPEND); // r2 was still streaming
-        [$second] = transcript_cost($f, $state);
-        [$whole] = transcript_cost($f, []);
-        ok(abs($whole - 9.0) < 1e-9 && abs($first + $second - $whole) < 1e-9, "first $first, second $second, whole $whole");
-    },
-    'extra: the read cap stops early and the next read resumes' => function (PDO $db) {
-        $f = cost_file('t.jsonl', aline('r1', 100000) . aline('r2', 100000) . aline('r3', 100000));
-        [$first, , $state] = transcript_cost($f, [], strlen(aline('r1', 100000)));
-        [$rest] = transcript_cost($f, $state);
-        ok(abs($first - 2.0) < 1e-9 && abs($first + $rest - 6.0) < 1e-9, "first $first, rest $rest");
-    },
-    'extra: one byte budget per Stop across all files' => function (PDO $db) {
-        watch($db, ['hook_event_name' => 'UserPromptSubmit', 'prompt' => 'hi']);
-        $f = cost_file('b.jsonl', aline('r1', 100000));
-        cost_file('b/subagents/agent-a.jsonl', aline('a1', 100000));
-        watch_cost($db, 'w1', $f, strlen(aline('r1', 100000)));
-        ok(abs(list_watch($db)[0]['cost_usd'] - 2.0) < 1e-9, 'budget not shared: ' . list_watch($db)[0]['cost_usd']);
-        watch_cost($db, 'w1', $f);
-        ok(abs(list_watch($db)[0]['cost_usd'] - 4.0) < 1e-9, 'subagent not read later');
-    },
-    'extra: unknown model is unpriced and adds nothing' => function (PDO $db) {
-        $syn = json_encode(['type' => 'assistant', 'message' => ['model' => '<synthetic>', 'usage' => ['output_tokens' => 5]]]) . "\n";
-        [$usd, $unpriced] = transcript_cost(cost_file('s.jsonl', $syn . aline('r0', 0)), []);
-        ok($usd === 0.0 && !$unpriced, 'synthetic or zero usage counted');
-        watch($db, ['hook_event_name' => 'Stop', 'transcript_path' => cost_file('t.jsonl', aline('r1', 100000, 'claude-mystery-9'))]);
-        $w = list_watch($db)[0];
-        ok($w['cost_unpriced'] === true && $w['cost_usd'] === 0.0, json_encode($w));
-    },
-    'extra: a partial last line waits until complete' => function (PDO $db) {
-        $f = cost_file('t.jsonl', aline('r1', 100000) . rtrim(aline('r2', 100000)));
-        [$first, , $state] = transcript_cost($f, []);
-        ok(abs($first - 2.0) < 1e-9 && $state['offset'] === strlen(aline('r1', 100000)), "first $first " . json_encode($state));
-        file_put_contents($f, "\n", FILE_APPEND);
-        [$second] = transcript_cost($f, $state);
-        ok(abs($second - 2.0) < 1e-9, "second $second");
-    },
-    'extra: usage_cost price math' => function (PDO $db) {
-        $u = ['input_tokens' => 1000000, 'output_tokens' => 1000000, 'cache_read_input_tokens' => 1000000, 'cache_creation_input_tokens' => 2000000,
-            'cache_creation' => ['ephemeral_5m_input_tokens' => 1000000, 'ephemeral_1h_input_tokens' => 1000000]];
-        $usd = usage_cost($u, 'claude-opus-5-5');
-        $fast = usage_cost($u + ['speed' => 'fast'], 'claude-opus-5-5');
-        echo "  usage_cost: $usd, fast: $fast\n";
-        ok(abs($usd - 37.2) < 1e-9 && abs($fast - 74.4) < 1e-9, "usd $usd fast $fast");
-        $plain = usage_cost(['cache_creation_input_tokens' => 1000000], 'claude-opus-5-5');
-        ok(abs($plain - 5.0) < 1e-9, "no breakdown: $plain"); // counts as 5-minute writes
-        ok(usage_cost($u, 'claude-mystery-9') === null, 'unknown model priced');
-    },
-    'extra: Stop adds subagents and keeps the last branch' => function (PDO $db) {
-        $f = cost_file('s.jsonl', aline('r1', 100000) . aline('r2', 50000, 'claude-opus-5-5', 'feat/x')
-            . json_encode(['type' => 'user', 'gitBranch' => '']) . "\n");
-        cost_file('s/subagents/agent-a.jsonl', aline('a1', 100000, 'claude-opus-5-5', 'other'));
-        watch($db, ['hook_event_name' => 'Stop', 'transcript_path' => $f]);
-        $w = list_watch($db)[0];
-        ok(abs($w['cost_usd'] - 5.0) < 1e-9 && $w['branch'] === 'feat/x', json_encode($w));
-        watch($db, ['hook_event_name' => 'Stop', 'transcript_path' => $f]);
-        ok(abs(list_watch($db)[0]['cost_usd'] - 5.0) < 1e-9, 'counted twice'); // reads only what is new
-        ok(pr_due($db, 'w1'), 'PR lookup not due');
-    },
-    'extra: list_watch never sends cost_state' => function (PDO $db) {
-        watch($db, ['hook_event_name' => 'Stop', 'transcript_path' => cost_file('t.jsonl', aline('r1', 100000))]);
-        ok($db->query('SELECT cost_state FROM session_watch')->fetchColumn() !== null, 'no state saved');
-        $json = json_encode($rows = list_watch($db));
-        ok(!array_key_exists('cost_state', $rows[0]) && !str_contains($json, 'tail_req'), $json);
-    },
-    'extra: watch_pr stores the PR, github urls only' => function (PDO $db) {
-        $f = cost_file('s.jsonl', aline('r1', 100, 'claude-opus-5-5', 'feat/x'));
-        watch($db, ['hook_event_name' => 'Stop', 'transcript_path' => $f, 'cwd' => COST_TEST_DIR]);
-        $gh = fn(string $url) => fn() => json_encode([['number' => 351, 'state' => 'OPEN', 'url' => $url]]);
-        watch_pr($db, 'w1', $gh('https://github.com/o/r/pull/351'));
-        $pr = list_watch($db)[0]['pr'];
-        ok($pr === ['number' => 351, 'state' => 'open', 'url' => 'https://github.com/o/r/pull/351'], json_encode($pr));
-        ok(!pr_due($db, 'w1'), 'due right after a check');
-        $db->exec("UPDATE session_watch SET pr_checked_at = '2020-01-01 00:00:00'");
-        ok(pr_due($db, 'w1'), 'not due after 10 minutes');
-        watch_pr($db, 'w1', fn() => null); // gh failed: only the time moves
-        ok(list_watch($db)[0]['pr'] === $pr && !pr_due($db, 'w1'), json_encode(list_watch($db)[0]));
-        watch_pr($db, 'w1', $gh('javascript:alert(1)'));
-        ok(list_watch($db)[0]['pr']['url'] === null, json_encode(list_watch($db)[0]['pr']));
-        file_put_contents($f, aline('r2', 100, 'claude-opus-5-5', 'feat/y'), FILE_APPEND);
-        watch($db, ['hook_event_name' => 'Stop', 'transcript_path' => $f]);
-        ok(list_watch($db)[0]['pr'] === null && pr_due($db, 'w1'), 'new branch kept the old PR');
-        file_put_contents($f, aline('r3', 100, 'claude-opus-5-5', 'main'), FILE_APPEND);
-        watch($db, ['hook_event_name' => 'Stop', 'transcript_path' => $f]);
-        watch_pr($db, 'w1', function () { throw new Exception('ran gh on main'); });
-        ok(!pr_due($db, 'w1'), 'due on main');
-    },
 ];
 
 $server = db('');
@@ -1557,8 +1362,6 @@ foreach ($tests as $name => $fn) {
     $db->exec('DELETE FROM deploy_sync');
     $db->exec('DELETE FROM deploy_applied');
     $db->exec('DELETE FROM session_watch'); // no foreign key to cards, so the deletes above leave it
-    array_map('unlink', glob(KANBAN_PIPE_DIR . '/*') ?: []);
-    cost_clean();
     try {
         $fn($db);
         echo "PASS $name\n";
@@ -1569,8 +1372,5 @@ foreach ($tests as $name => $fn) {
     }
 }
 $server->exec('DROP DATABASE kanban_test');
-cost_clean();
-array_map('unlink', glob(KANBAN_PIPE_DIR . '/*') ?: []);
-rmdir(KANBAN_PIPE_DIR);
 echo "$pass passed, $fail failed\n";
 exit($fail ? 1 : 0);

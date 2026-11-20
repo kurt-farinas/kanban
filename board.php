@@ -132,10 +132,6 @@ try {
             need($a, $b, $c);
             echo json_encode(report_cards($db, $a, $b, $c), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), "\n";
             break;
-        case 'watch_pr': // started detached by the Stop hook (watch_pr_start)
-            need($a);
-            watch_pr($db, $a);
-            break;
         case 'sync':
             echo sync_deployments($db), "\n";
             break;

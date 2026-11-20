@@ -1,11 +1,9 @@
 <?php
 // JSON API for the web board.
 // GET: a=list[&project=Name] (first moves cards named in new verified DEPLOYMENTS.md entries to Live), a=card&id=N (card + notes), a=events[&after=N] (50 newest; with after, up to 50 newer than event N, oldest first), a=plan&id=N (markdown), a=chat&id=N (url + title of the card's desktop-app chat; 404 if none),
-//      a=sessions (Claude sessions seen in the last day, needs_you first, each with its card and newest 5 turns),
 //      a=report_preview&project=P&from=YYYY-MM-DD&to=YYYY-MM-DD (counts of done, underway, planned and no-section cards).
 // POST: a=add (title, project), a=move (id, col, position), a=edit (id, title, project, optional was_title/was_project: 409 conflict if the card changed), a=delete (id), a=note (id, body), a=section (id, section; blank clears),
-//       a=start_db (launches MySQL if it is not running; works without a database),
-//       a=send (session_id, text: a peer message into that session's pipe; no database; 409 if the pipe is closed).
+//       a=start_db (launches MySQL if it is not running; works without a database).
 // Requests: GET a=requests (requests + earlier requesters); POST a=request_add (body, requester, project, kind),
 //       a=request_card (id, title), a=request_delete (id).
 // Projects: GET a=projects (each with folder, colour, report name, card count and sections with ids and card counts);
@@ -16,9 +14,9 @@
 require __DIR__ . '/config.php';
 require __DIR__ . '/lib.php';
 
-const GET_ACTIONS = ['list', 'card', 'events', 'plan', 'chat', 'plan_open', 'requests', 'report_preview', 'projects', 'sessions'];
+const GET_ACTIONS = ['list', 'card', 'events', 'plan', 'chat', 'plan_open', 'requests', 'report_preview', 'projects'];
 const POST_ACTIONS = ['add', 'move', 'edit', 'delete', 'note', 'section', 'start_db', 'request_add', 'request_card', 'request_delete',
-    'project_add', 'project_edit', 'project_archive', 'sections_save', 'send'];
+    'project_add', 'project_edit', 'project_archive', 'sections_save'];
 
 function out(array $data, int $code = 200): never
 {
@@ -65,8 +63,7 @@ if (!in_array($host, ['localhost', '127.0.0.1', '[::1]'], true)) {
     out(['error' => 'Use http://localhost/kanban.'], 403);
 }
 // Browsers send Sec-Fetch-Site; refuse writes from other sites' pages (curl sends none).
-// send reaches a live Claude session, so it also refuses a request without the header.
-if ($post && ($_SERVER['HTTP_SEC_FETCH_SITE'] ?? ($a === 'send' ? '' : 'same-origin')) !== 'same-origin') {
+if ($post && ($_SERVER['HTTP_SEC_FETCH_SITE'] ?? 'same-origin') !== 'same-origin') {
     out(['error' => 'Cross-site request refused.'], 403);
 }
 if (!in_array($a, [...GET_ACTIONS, ...POST_ACTIONS], true)) {
@@ -85,18 +82,6 @@ try {
         }
         exec('cscript //B //Nologo "' . __DIR__ . '\autostart\start-mysql.vbs"');
         out(['started' => true]);
-    }
-    if ($a === 'send') {
-        try {
-            [$sid, $text] = [$_POST['session_id'] ?? '', $_POST['text'] ?? ''];
-            if (!is_string($sid) || !is_string($text)) {
-                out(['error' => 'Type a reply of 1 to 4000 characters.'], 400);
-            }
-            pipe_send($sid, $text);
-        } catch (RuntimeException $e) {
-            out(['error' => $e->getMessage()], 409);
-        }
-        out(['ok' => true]);
     }
     try {
         $db = db();
@@ -121,8 +106,6 @@ try {
                 'backup' => backup_status(backup_dir(), backup_copy_dir()),
                 'needs_you' => needs_you_count($db),
             ]);
-        case 'sessions':
-            out(['sessions' => list_watch($db)]);
         case 'card':
             $id = int_param('id');
             out(['card' => get_card($db, $id), 'notes' => list_notes($db, $id)]);

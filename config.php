@@ -32,12 +32,3 @@ function db(?string $name = null): PDO
         PDO::MYSQL_ATTR_INIT_COMMAND => "SET sql_mode = 'STRICT_ALL_TABLES'",
     ]);
 }
-
-// Dollars per million tokens for the Sessions page's cost estimate: [input, output, cache write 5 min, cache write 1 h, cache read].
-// From the claude-api skill's model docs (cached 2026-11-03). Haiku's cache prices are the standard ratios (x1.25, x2, x0.1).
-const PRICES = [
-    'claude-opus-5-5' => [4, 20, 5, 8, 0.20],
-    'claude-fable-5-2' => [8, 40, 10, 16, 0.20],
-    'claude-sonnet-5-5' => [2, 10, 2.50, 4, 0.10],
-    'claude-haiku-5-5' => [0.10, 0.50, 0.125, 0.20, 0.01],
-];
