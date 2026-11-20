@@ -722,6 +722,13 @@ button:disabled { opacity: 0.6; cursor: default; }
 .sess-label { font-weight: 600; }
 .sess-since, .sess-reason, .sess-note, .sess-time { color: var(--muted); }
 .sess-reason { margin: 4px 0 0; }
+.sess-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 4px; font-size: 13px; color: var(--muted); }
+.sess-branch { padding: 0 6px; font: 12px ui-monospace, Consolas, monospace; background: var(--input); border: 1px solid var(--border); border-radius: 4px; }
+a.sess-pr { color: var(--accent); text-decoration: none; }
+a.sess-pr:hover { text-decoration: underline; }
+.sess-pr-state { display: inline-block; padding: 0 6px; font-size: 12px; color: var(--muted); border: 1px solid var(--border); border-radius: 8px; }
+.sess-pr-state[data-state="open"] { color: var(--accent); background: var(--accent-soft); border-color: var(--accent); }
+.sess-pr-state[data-state="merged"] { color: var(--warn); background: var(--warn-soft); border-color: var(--warn); }
 .sess-msg { margin-top: 8px; white-space: pre-wrap; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 12; overflow: hidden; }
 .sess-msg.sess-open { display: block; }
 .sess-more { margin-top: 4px; padding: 0; color: var(--accent); background: none; border: 0; cursor: pointer; }

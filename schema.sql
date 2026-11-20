@@ -105,7 +105,15 @@ CREATE TABLE session_watch (
     needs_reason VARCHAR(200) NULL,      -- permission prompt text or 'The turn ended on an error'
     turn_started_at TIMESTAMP NULL DEFAULT NULL,
     seen_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    last_message MEDIUMTEXT NULL
+    last_message MEDIUMTEXT NULL,
+    branch VARCHAR(200) NULL,            -- last gitBranch in the transcript
+    pr_number INT NULL,
+    pr_state VARCHAR(20) NULL,           -- open, merged or closed (gh pr list)
+    pr_url VARCHAR(300) NULL,
+    pr_checked_at TIMESTAMP NULL DEFAULT NULL,
+    cost_usd DECIMAL(10,4) NOT NULL DEFAULT 0, -- estimate from transcript token counts
+    cost_unpriced TINYINT NOT NULL DEFAULT 0,  -- a model not in PRICES had usage
+    cost_state MEDIUMTEXT NULL           -- JSON {file: {offset, tail_req, tail_usd}}; never sent to the page
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- The last 10 ended turns per watched session.

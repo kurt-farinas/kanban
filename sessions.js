@@ -42,7 +42,7 @@ function buildRow(id) {
     });
     const turns = el('details', 'sess-turns');
     turns.append(el('summary', '', 'Last turns'), el('ol'));
-    row.append(head, el('p', 'sess-reason'), msg, more, turns, el('div', 'sess-reply'));
+    row.append(head, el('div', 'sess-meta'), el('p', 'sess-reason'), msg, more, turns, el('div', 'sess-reply'));
     return row;
 }
 
@@ -131,11 +131,43 @@ async function send(row) {
     btn.disabled = false;
 }
 
+const GITHUB = /^https:\/\/github\.com\//;
+
+// Branch, PR and cost; each part only when it has a value. Rebuilt each poll: it holds no input.
+function fillMeta(meta, r) {
+    const parts = [];
+    if (r.branch) parts.push(el('span', 'sess-branch', r.branch));
+    if (r.pr) {
+        const linked = GITHUB.test(r.pr.url || '');
+        const pr = el(linked ? 'a' : 'span', 'sess-pr');
+        if (linked) {
+            pr.href = r.pr.url;
+            pr.target = '_blank';
+            pr.rel = 'noopener';
+        }
+        pr.append(`PR #${r.pr.number}`);
+        if (r.pr.state) {
+            const state = el('span', 'sess-pr-state', r.pr.state);
+            state.dataset.state = r.pr.state;
+            pr.append(' · ', state);
+        }
+        parts.push(pr);
+    }
+    if (r.cost_usd > 0 || r.cost_unpriced) {
+        const cost = el('span', 'sess-cost', `≈ $${r.cost_usd.toFixed(2)}` + (r.cost_unpriced ? ' + unpriced models' : ''));
+        cost.title = 'Estimate from token counts; your bill may differ';
+        parts.push(cost);
+    }
+    meta.replaceChildren(...parts);
+    meta.hidden = parts.length === 0;
+}
+
 function update(row, r) {
     row.dataset.state = r.state;
     row.querySelector('.sess-chip').textContent = STATES[r.state] || r.state;
     row.querySelector('.sess-label').textContent = label(r);
     row.querySelector('.sess-since').textContent = since(r.state_since);
+    fillMeta(row.querySelector('.sess-meta'), r);
     const reason = row.querySelector('.sess-reason');
     reason.textContent = r.needs_reason || r.card?.status || '';
     reason.hidden = reason.textContent === '';

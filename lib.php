@@ -1270,15 +1270,180 @@ function watch_event(PDO $db, array $in): void
             // Keeps the newest 10; the derived table lets MySQL read the table it deletes from.
             $db->prepare('DELETE FROM session_turns WHERE session_id = ? AND id <= (SELECT id FROM
                 (SELECT id FROM session_turns WHERE session_id = ? ORDER BY id DESC LIMIT 1 OFFSET 10) t)')->execute([$session, $session]);
+            watch_cost($db, $session, (string) ($in['transcript_path'] ?? ''));
+            if (pr_due($db, $session)) {
+                watch_pr_start($session);
+            }
             break;
     }
+}
+
+// Dollars for one API response's usage, or null for a model not in PRICES.
+function usage_cost(array $usage, string $model): ?float
+{
+    $p = PRICES[$model] ?? null;
+    if ($p === null) {
+        return null;
+    }
+    $cc = $usage['cache_creation'] ?? null; // without the breakdown, every cache write counts as 5 minutes
+    $n = [$usage['input_tokens'] ?? 0, $usage['output_tokens'] ?? 0,
+        is_array($cc) ? ($cc['ephemeral_5m_input_tokens'] ?? 0) : ($usage['cache_creation_input_tokens'] ?? 0),
+        is_array($cc) ? ($cc['ephemeral_1h_input_tokens'] ?? 0) : 0, $usage['cache_read_input_tokens'] ?? 0];
+    $usd = 0.0;
+    foreach ($p as $i => $price) {
+        $usd += (float) $n[$i] * $price / 1e6;
+    }
+    // shortcut: Haiku's higher price for prompts over 100K tokens is ignored; add it if Haiku runs long prompts.
+    return ($usage['speed'] ?? '') === 'fast' ? $usd * 2 : $usd;
+}
+
+const COST_READ_MAX = 20 << 20; // bytes per transcript file per Stop, so a giant first read can't stall the hook
+
+// Cost of the whole lines appended to one transcript since $state ({offset, tail_req, tail_usd}).
+// Returns [dollars to add, an unpriced model had usage, new state, last gitBranch or null].
+function transcript_cost(string $file, array $state, int $max = COST_READ_MAX): array
+{
+    $offset = (int) ($state['offset'] ?? 0);
+    $h = @fopen($file, 'rb');
+    if ($h === false || fseek($h, $offset) !== 0) {
+        return [0.0, false, $state, null];
+    }
+    // Streamed responses repeat a requestId with growing usage: only the last entry per id counts.
+    $req = []; // requestId => dollars, in the order last seen
+    $unpriced = false;
+    $branch = null;
+    $pos = $offset;
+    while ($pos - $offset < $max && ($line = fgets($h)) !== false && str_ends_with($line, "\n")) { // a partial line waits
+        $pos += strlen($line);
+        $e = json_decode($line, true);
+        if (!is_array($e)) {
+            continue;
+        }
+        if (is_string($e['gitBranch'] ?? null) && $e['gitBranch'] !== '') {
+            $branch = $e['gitBranch'];
+        }
+        $usage = $e['message']['usage'] ?? null;
+        $model = (string) ($e['message']['model'] ?? '');
+        if (($e['type'] ?? '') !== 'assistant' || !is_array($usage) || $model === '<synthetic>') {
+            continue;
+        }
+        $tokens = array_sum(array_filter($usage, 'is_int'));
+        if ($tokens <= 0) {
+            continue;
+        }
+        $usd = usage_cost($usage, $model);
+        $unpriced = $unpriced || $usd === null;
+        $id = (string) ($e['requestId'] ?? '') ?: "line $pos";
+        unset($req[$id]);
+        $req[$id] = $usd ?? 0.0;
+    }
+    fclose($h);
+    $add = (float) array_sum($req);
+    $tailReq = $state['tail_req'] ?? null;
+    if ($tailReq !== null && isset($req[$tailReq])) {
+        $add -= (float) ($state['tail_usd'] ?? 0); // the previous read already counted this response's earlier usage
+    }
+    $last = array_key_last($req);
+    $new = ['offset' => $pos] + ($last === null ? $state : ['tail_req' => (string) $last, 'tail_usd' => $req[$last]]);
+    return [$add, $unpriced, $new, $branch];
+}
+
+// Adds the cost of the session's transcript and its subagents' transcripts since the last Stop, and keeps its branch.
+function watch_cost(PDO $db, string $session, string $transcript): void
+{
+    if (!str_ends_with($transcript, '.jsonl') || !is_file($transcript)) {
+        return;
+    }
+    $st = $db->prepare('SELECT branch, cost_state FROM session_watch WHERE session_id = ?');
+    $st->execute([$session]);
+    $row = $st->fetch();
+    $state = json_decode((string) ($row['cost_state'] ?? ''), true) ?: [];
+    $add = 0.0;
+    $unpriced = false;
+    $branch = null;
+    foreach (array_merge([$transcript], glob(substr($transcript, 0, -6) . '/subagents/*.jsonl') ?: []) as $f) {
+        [$usd, $u, $state[$f], $b] = transcript_cost($f, $state[$f] ?? []);
+        $add += $usd;
+        $unpriced = $unpriced || $u;
+        if ($f === $transcript && $b !== null) {
+            $branch = mb_substr($b, 0, 200); // the session's own branch, not a subagent's worktree
+        }
+    }
+    // A new branch drops the old branch's PR, so pr_due looks it up again.
+    $moved = $branch !== null && $branch !== ($row['branch'] ?? null)
+        ? ', pr_number = NULL, pr_state = NULL, pr_url = NULL, pr_checked_at = NULL' : '';
+    $db->prepare("UPDATE session_watch SET cost_usd = cost_usd + ?, cost_unpriced = GREATEST(cost_unpriced, ?), cost_state = ?,
+        branch = COALESCE(?, branch)$moved WHERE session_id = ?")
+        ->execute([round($add, 4), (int) $unpriced, json_encode($state, JSON_UNESCAPED_SLASHES), $branch, $session]);
+}
+
+// A PR lookup is due for a feature branch never checked, or checked over 10 minutes ago.
+function pr_due(PDO $db, string $session): bool
+{
+    $st = $db->prepare("SELECT 1 FROM session_watch WHERE session_id = ? AND branch NOT IN ('', 'main', 'master')
+        AND (pr_checked_at IS NULL OR pr_checked_at < NOW() - INTERVAL 10 MINUTE)");
+    $st->execute([$session]);
+    return (bool) $st->fetchColumn();
+}
+
+// Starts board.php watch_pr in the background, as notify() starts its script, so the Stop hook never waits on gh.
+// The test runner's KANBAN_NO_NOTIFY turns it off too.
+function watch_pr_start(string $session): void
+{
+    if (getenv('KANBAN_NO_NOTIFY') === false) {
+        pclose(popen('start "" /B ' . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/board.php')
+            . ' watch_pr ' . escapeshellarg($session) . ' >NUL 2>&1', 'r'));
+    }
+}
+
+// gh's JSON for the branch's newest PR in $cwd, or null when gh fails or takes over 15 seconds.
+function gh_pr_list(string $cwd, string $branch): ?string
+{
+    $p = @proc_open(['gh', 'pr', 'list', '--head', $branch, '--state', 'all', '--limit', '1', '--json', 'number,state,url'],
+        [0 => ['file', 'NUL', 'r'], 1 => ['pipe', 'w'], 2 => ['file', 'NUL', 'w']], $pipes, $cwd);
+    if (!is_resource($p)) {
+        return null;
+    }
+    $until = microtime(true) + 15;
+    while (($s = proc_get_status($p))['running'] && microtime(true) < $until) {
+        usleep(100000); // shortcut: stdout is read after exit, fine for one PR's few hundred bytes of JSON
+    }
+    if ($s['running']) {
+        proc_terminate($p);
+    }
+    $out = $s['running'] ? false : stream_get_contents($pipes[1]);
+    fclose($pipes[1]);
+    proc_close($p);
+    return $out === false || $s['exitcode'] !== 0 ? null : $out;
+}
+
+// board.php watch_pr: stores the session branch's PR. $run(cwd, branch) returns gh's JSON, or null on failure.
+function watch_pr(PDO $db, string $session, ?callable $run = null): void
+{
+    $st = $db->prepare('SELECT branch, cwd FROM session_watch WHERE session_id = ?');
+    $st->execute([$session]);
+    $r = $st->fetch();
+    if (!$r || in_array((string) $r['branch'], ['', 'main', 'master'], true)) {
+        return;
+    }
+    $out = $r['cwd'] !== null && is_dir($r['cwd']) ? ($run ?? 'gh_pr_list')($r['cwd'], $r['branch']) : null;
+    $list = $out === null ? null : json_decode($out, true);
+    if (!is_array($list)) {
+        $db->prepare('UPDATE session_watch SET pr_checked_at = NOW() WHERE session_id = ?')->execute([$session]);
+        return;
+    }
+    $pr = is_array($list[0] ?? null) ? $list[0] : null; // an empty list: the branch has no PR
+    $url = (string) ($pr['url'] ?? '');
+    $db->prepare('UPDATE session_watch SET pr_number = ?, pr_state = ?, pr_url = ?, pr_checked_at = NOW() WHERE session_id = ?')
+        ->execute([isset($pr['number']) ? (int) $pr['number'] : null, $pr ? mb_substr(strtolower((string) ($pr['state'] ?? '')), 0, 20) : null,
+            str_starts_with($url, 'https://github.com/') && strlen($url) <= 300 ? $url : null, $session]);
 }
 
 // Sessions seen in the last day for the Sessions page: needs_you first, then working, then finished, newest first in each.
 function list_watch(PDO $db): array
 {
     $rows = $db->query("SELECT w.session_id, w.chat_id, w.cwd, w.state, w.state_since, w.needs_reason, w.turn_started_at,
-            w.seen_at, w.last_message, c.id AS card_id, c.title AS card_title, p.name AS card_project, c.status AS card_status
+            w.seen_at, w.last_message, w.branch, w.pr_number, w.pr_state, w.pr_url, w.cost_usd, w.cost_unpriced, c.id AS card_id, c.title AS card_title, p.name AS card_project, c.status AS card_status
         FROM session_watch w LEFT JOIN sessions s ON s.session_id = w.session_id
             LEFT JOIN cards c ON c.id = s.card_id LEFT JOIN projects p ON p.id = c.project_id
         WHERE w.seen_at >= NOW() - INTERVAL 24 HOUR
@@ -1288,6 +1453,10 @@ function list_watch(PDO $db): array
         $r['card'] = $r['card_id'] === null ? null
             : ['id' => $r['card_id'], 'title' => $r['card_title'], 'project' => $r['card_project'], 'status' => $r['card_status']];
         unset($r['card_id'], $r['card_title'], $r['card_project'], $r['card_status']);
+        $r['pr'] = $r['pr_number'] === null ? null : ['number' => $r['pr_number'], 'state' => $r['pr_state'], 'url' => $r['pr_url']];
+        unset($r['pr_number'], $r['pr_state'], $r['pr_url']);
+        $r['cost_usd'] = (float) $r['cost_usd'];
+        $r['cost_unpriced'] = (bool) $r['cost_unpriced'];
         $turns->execute([$r['session_id']]);
         $r['turns'] = $turns->fetchAll();
         $r['can_send'] = ($f = pipe_file($r['session_id'])) !== null && is_file($f);

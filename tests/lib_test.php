@@ -149,6 +149,31 @@ function watch(PDO $db, array $e): void
     hook_event($db, ['session_id' => 'w1'] + $e);
 }
 
+// Fixture transcripts for the extra: tests, in a temp folder made here and removed after each test.
+define('COST_TEST_DIR', sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'kanban_cost_test_' . getmypid());
+
+function cost_file(string $name, string $body): string
+{
+    $f = COST_TEST_DIR . "/$name";
+    @mkdir(dirname($f), 0777, true);
+    file_put_contents($f, $body);
+    return $f;
+}
+
+function cost_clean(): void
+{
+    array_map('unlink', array_merge(glob(COST_TEST_DIR . '/*.jsonl') ?: [], glob(COST_TEST_DIR . '/*/subagents/*.jsonl') ?: []));
+    array_map('rmdir', array_merge(glob(COST_TEST_DIR . '/*/subagents') ?: [], glob(COST_TEST_DIR . '/*', GLOB_ONLYDIR) ?: []));
+    @rmdir(COST_TEST_DIR);
+}
+
+// One assistant transcript line; Opus output is $20 per million, so 100000 tokens cost $2.
+function aline(string $req, int $out, string $model = 'claude-opus-5-5', string $branch = 'main'): string
+{
+    return json_encode(['type' => 'assistant', 'requestId' => $req, 'gitBranch' => $branch,
+        'message' => ['model' => $model, 'usage' => ['input_tokens' => 0, 'output_tokens' => $out]]]) . "\n";
+}
+
 $tests = [
     'list_cards_carries_notes_text' => function (PDO $db) {
         $id = add_card($db, 'A', 'Alpha', 'user');
@@ -1421,6 +1446,85 @@ $tests = [
             }
         }
     },
+    'extra: one requestId counts once, at its last usage' => function (PDO $db) {
+        $f = cost_file('t.jsonl', aline('r1', 100000) . aline('r1', 200000) . aline('r2', 50000)); // $4 + $1
+        [$usd, $unpriced] = transcript_cost($f, []);
+        ok(abs($usd - 5.0) < 1e-9 && !$unpriced, "usd $usd");
+    },
+    'extra: second read equals one read' => function (PDO $db) {
+        $f = cost_file('t.jsonl', aline('r1', 100000) . aline('r2', 100000));
+        [$first, , $state] = transcript_cost($f, []);
+        file_put_contents($f, aline('r2', 300000) . aline('r3', 50000), FILE_APPEND); // r2 was still streaming
+        [$second] = transcript_cost($f, $state);
+        [$whole] = transcript_cost($f, []);
+        ok(abs($whole - 9.0) < 1e-9 && abs($first + $second - $whole) < 1e-9, "first $first, second $second, whole $whole");
+    },
+    'extra: unknown model is unpriced and adds nothing' => function (PDO $db) {
+        $syn = json_encode(['type' => 'assistant', 'message' => ['model' => '<synthetic>', 'usage' => ['output_tokens' => 5]]]) . "\n";
+        [$usd, $unpriced] = transcript_cost(cost_file('s.jsonl', $syn . aline('r0', 0)), []);
+        ok($usd === 0.0 && !$unpriced, 'synthetic or zero usage counted');
+        watch($db, ['hook_event_name' => 'Stop', 'transcript_path' => cost_file('t.jsonl', aline('r1', 100000, 'claude-mystery-9'))]);
+        $w = list_watch($db)[0];
+        ok($w['cost_unpriced'] === true && $w['cost_usd'] === 0.0, json_encode($w));
+    },
+    'extra: a partial last line waits until complete' => function (PDO $db) {
+        $f = cost_file('t.jsonl', aline('r1', 100000) . rtrim(aline('r2', 100000)));
+        [$first, , $state] = transcript_cost($f, []);
+        ok(abs($first - 2.0) < 1e-9 && $state['offset'] === strlen(aline('r1', 100000)), "first $first " . json_encode($state));
+        file_put_contents($f, "\n", FILE_APPEND);
+        [$second] = transcript_cost($f, $state);
+        ok(abs($second - 2.0) < 1e-9, "second $second");
+    },
+    'extra: usage_cost price math' => function (PDO $db) {
+        $u = ['input_tokens' => 1000000, 'output_tokens' => 1000000, 'cache_read_input_tokens' => 1000000, 'cache_creation_input_tokens' => 2000000,
+            'cache_creation' => ['ephemeral_5m_input_tokens' => 1000000, 'ephemeral_1h_input_tokens' => 1000000]];
+        $usd = usage_cost($u, 'claude-opus-5-5');
+        $fast = usage_cost($u + ['speed' => 'fast'], 'claude-opus-5-5');
+        echo "  usage_cost: $usd, fast: $fast\n";
+        ok(abs($usd - 37.2) < 1e-9 && abs($fast - 74.4) < 1e-9, "usd $usd fast $fast");
+        $plain = usage_cost(['cache_creation_input_tokens' => 1000000], 'claude-opus-5-5');
+        ok(abs($plain - 5.0) < 1e-9, "no breakdown: $plain"); // counts as 5-minute writes
+        ok(usage_cost($u, 'claude-mystery-9') === null, 'unknown model priced');
+    },
+    'extra: Stop adds subagents and keeps the last branch' => function (PDO $db) {
+        $f = cost_file('s.jsonl', aline('r1', 100000) . aline('r2', 50000, 'claude-opus-5-5', 'feat/x')
+            . json_encode(['type' => 'user', 'gitBranch' => '']) . "\n");
+        cost_file('s/subagents/agent-a.jsonl', aline('a1', 100000, 'claude-opus-5-5', 'other'));
+        watch($db, ['hook_event_name' => 'Stop', 'transcript_path' => $f]);
+        $w = list_watch($db)[0];
+        ok(abs($w['cost_usd'] - 5.0) < 1e-9 && $w['branch'] === 'feat/x', json_encode($w));
+        watch($db, ['hook_event_name' => 'Stop', 'transcript_path' => $f]);
+        ok(abs(list_watch($db)[0]['cost_usd'] - 5.0) < 1e-9, 'counted twice'); // reads only what is new
+        ok(pr_due($db, 'w1'), 'PR lookup not due');
+    },
+    'extra: list_watch never sends cost_state' => function (PDO $db) {
+        watch($db, ['hook_event_name' => 'Stop', 'transcript_path' => cost_file('t.jsonl', aline('r1', 100000))]);
+        ok($db->query('SELECT cost_state FROM session_watch')->fetchColumn() !== null, 'no state saved');
+        $json = json_encode($rows = list_watch($db));
+        ok(!array_key_exists('cost_state', $rows[0]) && !str_contains($json, 'tail_req'), $json);
+    },
+    'extra: watch_pr stores the PR, github urls only' => function (PDO $db) {
+        $f = cost_file('s.jsonl', aline('r1', 100, 'claude-opus-5-5', 'feat/x'));
+        watch($db, ['hook_event_name' => 'Stop', 'transcript_path' => $f, 'cwd' => COST_TEST_DIR]);
+        $gh = fn(string $url) => fn() => json_encode([['number' => 351, 'state' => 'OPEN', 'url' => $url]]);
+        watch_pr($db, 'w1', $gh('https://github.com/o/r/pull/351'));
+        $pr = list_watch($db)[0]['pr'];
+        ok($pr === ['number' => 351, 'state' => 'open', 'url' => 'https://github.com/o/r/pull/351'], json_encode($pr));
+        ok(!pr_due($db, 'w1'), 'due right after a check');
+        $db->exec("UPDATE session_watch SET pr_checked_at = '2020-01-01 00:00:00'");
+        ok(pr_due($db, 'w1'), 'not due after 10 minutes');
+        watch_pr($db, 'w1', fn() => null); // gh failed: only the time moves
+        ok(list_watch($db)[0]['pr'] === $pr && !pr_due($db, 'w1'), json_encode(list_watch($db)[0]));
+        watch_pr($db, 'w1', $gh('javascript:alert(1)'));
+        ok(list_watch($db)[0]['pr']['url'] === null, json_encode(list_watch($db)[0]['pr']));
+        file_put_contents($f, aline('r2', 100, 'claude-opus-5-5', 'feat/y'), FILE_APPEND);
+        watch($db, ['hook_event_name' => 'Stop', 'transcript_path' => $f]);
+        ok(list_watch($db)[0]['pr'] === null && pr_due($db, 'w1'), 'new branch kept the old PR');
+        file_put_contents($f, aline('r3', 100, 'claude-opus-5-5', 'main'), FILE_APPEND);
+        watch($db, ['hook_event_name' => 'Stop', 'transcript_path' => $f]);
+        watch_pr($db, 'w1', function () { throw new Exception('ran gh on main'); });
+        ok(!pr_due($db, 'w1'), 'due on main');
+    },
 ];
 
 $server = db('');
@@ -1439,6 +1543,7 @@ foreach ($tests as $name => $fn) {
     $db->exec('DELETE FROM deploy_applied');
     $db->exec('DELETE FROM session_watch'); // no foreign key to cards, so the deletes above leave it
     array_map('unlink', glob(KANBAN_PIPE_DIR . '/*') ?: []);
+    cost_clean();
     try {
         $fn($db);
         echo "PASS $name\n";
@@ -1449,6 +1554,7 @@ foreach ($tests as $name => $fn) {
     }
 }
 $server->exec('DROP DATABASE kanban_test');
+cost_clean();
 array_map('unlink', glob(KANBAN_PIPE_DIR . '/*') ?: []);
 rmdir(KANBAN_PIPE_DIR);
 echo "$pass passed, $fail failed\n";
