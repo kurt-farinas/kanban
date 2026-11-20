@@ -738,6 +738,30 @@ $tests = [
         $m = list_watch($db)[0]['last_message'];
         ok(mb_strlen($m) === 20000 && str_ends_with($m, '…'), 'length ' . mb_strlen($m));
     },
+    'watch: question at end of long message' => function (PDO $db) {
+        watch($db, ['hook_event_name' => 'Stop', 'last_assistant_message' => str_repeat('a', 20005) . "\n\nShall I go on, A or B?"]);
+        ok(list_watch($db)[0]['state'] === 'needs_you', list_watch($db)[0]['state']);
+    },
+    'watch: state_since moves only on a state change' => function (PDO $db) {
+        watch($db, ['hook_event_name' => 'UserPromptSubmit', 'prompt' => 'hi']);
+        $db->exec("UPDATE session_watch SET state_since = '2020-01-01 00:00:00'");
+        watch($db, ['hook_event_name' => 'PreToolUse']);
+        ok(list_watch($db)[0]['state_since'] === '2020-01-01 00:00:00', 'same state moved it');
+        watch($db, ['hook_event_name' => 'Stop', 'last_assistant_message' => 'Done.']);
+        ok(list_watch($db)[0]['state_since'] !== '2020-01-01 00:00:00', 'state change kept it');
+    },
+    'watch: a failed record keeps the working dot' => function (PDO $db) {
+        $id = add_card($db, 'A', 'Alpha', 'user');
+        $e = ['session_id' => 'w1', 'cwd' => str_repeat('c', 600)];
+        hook_event($db, $e + ['hook_event_name' => 'UserPromptSubmit', 'prompt' => "Build card #$id (Alpha): A"]);
+        ok(card($db, $id)['working_since'] !== null, 'dot not lit');
+        hook_event($db, $e + ['hook_event_name' => 'Stop']);
+        ok(card($db, $id)['working_since'] === null, 'dot still on');
+    },
+    'watch: chat id with a newline ignored' => function (PDO $db) {
+        watch($db, ['hook_event_name' => 'UserPromptSubmit', 'prompt' => 'hi', 'kanban_chat' => "local_abc\n"]);
+        ok(list_watch($db)[0]['chat_id'] === null, json_encode(list_watch($db)[0]));
+    },
     'watch: tool call after stop relights' => function (PDO $db) {
         watch($db, ['hook_event_name' => 'Stop', 'last_assistant_message' => 'All done.']);
         watch($db, ['hook_event_name' => 'PreToolUse']);

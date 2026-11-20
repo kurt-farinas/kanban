@@ -60,9 +60,12 @@ A card shows a pulsing dot while a Claude Code session works on it. Claude Code 
   "PreToolUse":  [{ "matcher": "*", "hooks": [{ "type": "command", "command": "C:/xampp/php/php.exe C:/xampp/htdocs/kanban/hooks/claude_hook.php", "timeout": 5 }] }],
   "PostToolUse": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "C:/xampp/php/php.exe C:/xampp/htdocs/kanban/hooks/claude_hook.php", "timeout": 5 }] }],
   "Stop":        [{ "hooks": [{ "type": "command", "command": "C:/xampp/php/php.exe C:/xampp/htdocs/kanban/hooks/claude_hook.php", "timeout": 5 }] }],
-  "StopFailure": [{ "hooks": [{ "type": "command", "command": "C:/xampp/php/php.exe C:/xampp/htdocs/kanban/hooks/claude_hook.php", "timeout": 5 }] }]
+  "StopFailure": [{ "hooks": [{ "type": "command", "command": "C:/xampp/php/php.exe C:/xampp/htdocs/kanban/hooks/claude_hook.php", "timeout": 5 }] }],
+  "Notification": [{ "matcher": "permission_prompt", "hooks": [{ "type": "command", "command": "C:/xampp/php/php.exe C:/xampp/htdocs/kanban/hooks/claude_hook.php", "timeout": 5 }] }]
 }
 ```
+
+The same events also fill the **Sessions** page (`sessions.php`, the Sessions button on the top bar): every Claude session seen in the last day, with its state (working, needs you, finished), its last message and recent turns, and a reply box that copies your text and opens the chat. The Notification entry marks a session that waits for a permission. Needs `migrations/011_session_watch.sql`.
 
 A new desktop chat started inside a project's folder (or a worktree in it), not from the board, gets a card of its own on its first message: titled from that message, in To do, linked to the chat. The hook tells Claude the card number so it renames and uses that card instead of adding another. Each chat gets this once, even if you delete the card. Needs `migrations/010_chat_seen.sql`.
 

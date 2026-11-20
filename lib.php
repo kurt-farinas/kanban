@@ -1087,7 +1087,11 @@ function hook_event(PDO $db, array $in): ?string
     if ($session === '') {
         return null;
     }
-    watch_event($db, $in);
+    try {
+        watch_event($db, $in);
+    } catch (Throwable) {
+        // The Sessions page is extra: a failure there must never stop the working dot below.
+    }
     $desktop = isset($in['kanban_desktop']) ? (bool) $in['kanban_desktop'] : null; // set by hooks/claude_hook.php
     $context = null;
     switch ($in['hook_event_name'] ?? '') {
@@ -1152,8 +1156,8 @@ function watch_event(PDO $db, array $in): void
 {
     $session = (string) $in['session_id'];
     $chat = (string) ($in['kanban_chat'] ?? ''); // set by hooks/claude_hook.php
-    $chat = preg_match('/^local_[A-Za-z0-9-]{1,64}$/', $chat) ? $chat : null;
-    $cwd = ($in['cwd'] ?? '') !== '' ? (string) $in['cwd'] : null;
+    $chat = preg_match('/^local_[A-Za-z0-9-]{1,64}\z/', $chat) ? $chat : null;
+    $cwd = ($in['cwd'] ?? '') !== '' ? mb_substr((string) $in['cwd'], 0, 500) : null;
     $db->prepare('INSERT INTO session_watch (session_id, chat_id, cwd) VALUES (?, ?, ?)
         ON DUPLICATE KEY UPDATE seen_at = NOW(), chat_id = COALESCE(VALUES(chat_id), chat_id), cwd = COALESCE(VALUES(cwd), cwd)')
         ->execute([$session, $chat, $cwd]);
@@ -1176,11 +1180,12 @@ function watch_event(PDO $db, array $in): void
             break;
         case 'Stop':
         case 'StopFailure':
-            $msg = watch_text((string) ($in['last_assistant_message'] ?? ''));
+            $raw = (string) ($in['last_assistant_message'] ?? '');
+            $msg = watch_text($raw);
             $db->prepare('INSERT INTO session_turns (session_id, started_at, message)
                 SELECT session_id, turn_started_at, ? FROM session_watch WHERE session_id = ?')->execute([$msg, $session]);
             $failed = $in['hook_event_name'] === 'StopFailure';
-            $state = $failed || asks_question((string) $msg) ? 'needs_you' : 'finished';
+            $state = $failed || asks_question($raw) ? 'needs_you' : 'finished';
             watch_state($db, $session, $state, $failed ? WATCH_ERROR : null, ', last_message = ?', [$msg]);
             // Keeps the newest 10; the derived table lets MySQL read the table it deletes from.
             $db->prepare('DELETE FROM session_turns WHERE session_id = ? AND id <= (SELECT id FROM
@@ -1197,7 +1202,7 @@ function list_watch(PDO $db): array
         FROM session_watch w LEFT JOIN sessions s ON s.session_id = w.session_id
             LEFT JOIN cards c ON c.id = s.card_id LEFT JOIN projects p ON p.id = c.project_id
         WHERE w.seen_at >= NOW() - INTERVAL 24 HOUR
-        ORDER BY FIELD(w.state, 'needs_you', 'working', 'finished'), w.seen_at DESC")->fetchAll();
+        ORDER BY FIELD(w.state, 'needs_you', 'working', 'finished'), w.seen_at DESC, w.session_id")->fetchAll();
     $turns = $db->prepare('SELECT started_at, ended_at, message FROM session_turns WHERE session_id = ? ORDER BY id DESC LIMIT 5');
     foreach ($rows as &$r) {
         $r['card'] = $r['card_id'] === null ? null
