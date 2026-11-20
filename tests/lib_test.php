@@ -1459,6 +1459,21 @@ $tests = [
         [$whole] = transcript_cost($f, []);
         ok(abs($whole - 9.0) < 1e-9 && abs($first + $second - $whole) < 1e-9, "first $first, second $second, whole $whole");
     },
+    'extra: the read cap stops early and the next read resumes' => function (PDO $db) {
+        $f = cost_file('t.jsonl', aline('r1', 100000) . aline('r2', 100000) . aline('r3', 100000));
+        [$first, , $state] = transcript_cost($f, [], strlen(aline('r1', 100000)));
+        [$rest] = transcript_cost($f, $state);
+        ok(abs($first - 2.0) < 1e-9 && abs($first + $rest - 6.0) < 1e-9, "first $first, rest $rest");
+    },
+    'extra: one byte budget per Stop across all files' => function (PDO $db) {
+        watch($db, ['hook_event_name' => 'UserPromptSubmit', 'prompt' => 'hi']);
+        $f = cost_file('b.jsonl', aline('r1', 100000));
+        cost_file('b/subagents/agent-a.jsonl', aline('a1', 100000));
+        watch_cost($db, 'w1', $f, strlen(aline('r1', 100000)));
+        ok(abs(list_watch($db)[0]['cost_usd'] - 2.0) < 1e-9, 'budget not shared: ' . list_watch($db)[0]['cost_usd']);
+        watch_cost($db, 'w1', $f);
+        ok(abs(list_watch($db)[0]['cost_usd'] - 4.0) < 1e-9, 'subagent not read later');
+    },
     'extra: unknown model is unpriced and adds nothing' => function (PDO $db) {
         $syn = json_encode(['type' => 'assistant', 'message' => ['model' => '<synthetic>', 'usage' => ['output_tokens' => 5]]]) . "\n";
         [$usd, $unpriced] = transcript_cost(cost_file('s.jsonl', $syn . aline('r0', 0)), []);

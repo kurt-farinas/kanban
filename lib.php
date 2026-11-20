@@ -1272,7 +1272,7 @@ function watch_event(PDO $db, array $in): void
                 (SELECT id FROM session_turns WHERE session_id = ? ORDER BY id DESC LIMIT 1 OFFSET 10) t)')->execute([$session, $session]);
             watch_cost($db, $session, (string) ($in['transcript_path'] ?? ''));
             if (pr_due($db, $session)) {
-                watch_pr_start($session);
+                watch_pr_start($db, $session);
             }
             break;
     }
@@ -1297,7 +1297,7 @@ function usage_cost(array $usage, string $model): ?float
     return ($usage['speed'] ?? '') === 'fast' ? $usd * 2 : $usd;
 }
 
-const COST_READ_MAX = 20 << 20; // bytes per transcript file per Stop, so a giant first read can't stall the hook
+const COST_READ_MAX = 20 << 20; // bytes read per Stop over all transcript files, so a giant first read cannot stall the hook
 
 // Cost of the whole lines appended to one transcript since $state ({offset, tail_req, tail_usd}).
 // Returns [dollars to add, an unpriced model had usage, new state, last gitBranch or null].
@@ -1349,7 +1349,7 @@ function transcript_cost(string $file, array $state, int $max = COST_READ_MAX): 
 }
 
 // Adds the cost of the session's transcript and its subagents' transcripts since the last Stop, and keeps its branch.
-function watch_cost(PDO $db, string $session, string $transcript): void
+function watch_cost(PDO $db, string $session, string $transcript, int $budget = COST_READ_MAX): void
 {
     if (!str_ends_with($transcript, '.jsonl') || !is_file($transcript)) {
         return;
@@ -1362,7 +1362,9 @@ function watch_cost(PDO $db, string $session, string $transcript): void
     $unpriced = false;
     $branch = null;
     foreach (array_merge([$transcript], glob(substr($transcript, 0, -6) . '/subagents/*.jsonl') ?: []) as $f) {
-        [$usd, $u, $state[$f], $b] = transcript_cost($f, $state[$f] ?? []);
+        $was = (int) ($state[$f]['offset'] ?? 0);
+        [$usd, $u, $state[$f], $b] = transcript_cost($f, $state[$f] ?? [], max(0, $budget));
+        $budget -= (int) ($state[$f]['offset'] ?? 0) - $was; // one budget for all files, so the first Stop stays quick
         $add += $usd;
         $unpriced = $unpriced || $u;
         if ($f === $transcript && $b !== null) {
@@ -1386,13 +1388,15 @@ function pr_due(PDO $db, string $session): bool
     return (bool) $st->fetchColumn();
 }
 
-// Starts board.php watch_pr in the background, as notify() starts its script, so the Stop hook never waits on gh.
+// Starts board.php watch_pr through notify/run-detached.vbs: the child inherits none of the hook's handles, so Claude
+// never waits on gh. The check time is claimed first, so Stops before it finishes don't start another lookup.
 // The test runner's KANBAN_NO_NOTIFY turns it off too.
-function watch_pr_start(string $session): void
+function watch_pr_start(PDO $db, string $session): void
 {
-    if (getenv('KANBAN_NO_NOTIFY') === false) {
-        pclose(popen('start "" /B ' . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/board.php')
-            . ' watch_pr ' . escapeshellarg($session) . ' >NUL 2>&1', 'r'));
+    if (getenv('KANBAN_NO_NOTIFY') === false && preg_match('/^[A-Za-z0-9_-]{1,100}\z/', $session)) {
+        $db->prepare('UPDATE session_watch SET pr_checked_at = NOW() WHERE session_id = ?')->execute([$session]);
+        exec('cscript //B //Nologo ' . escapeshellarg(__DIR__ . '\notify\run-detached.vbs') . ' '
+            . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '\board.php') . " watch_pr $session");
     }
 }
 
