@@ -63,6 +63,16 @@ function fillReply(row, chatId) {
     const btn = el('button', 'primary', 'Copy & open chat');
     btn.type = 'button';
     btn.addEventListener('click', () => copyAndOpen(row));
+    // Shown only for sessions whose pipe the hooks saw (update() sets hidden from can_send).
+    const sendBtn = el('button', 'secondary sess-send', 'Send');
+    sendBtn.type = 'button';
+    sendBtn.hidden = true;
+    sendBtn.addEventListener('click', () => send(row));
+    const hint = el('p', 'sess-hint', 'Send is for plain answers. For approvals (push, deploy, live data) use Copy & open');
+    hint.hidden = true;
+    const status = el('p', 'sess-status');
+    status.setAttribute('role', 'status');
+    status.hidden = true;
     const note = el('p', 'sess-note');
     note.hidden = true;
     const fallback = el('textarea', 'sess-fallback');
@@ -70,7 +80,7 @@ function fillReply(row, chatId) {
     fallback.rows = 3;
     fallback.setAttribute('aria-label', 'Text to copy');
     fallback.hidden = true;
-    box.replaceChildren(text, btn, note, fallback);
+    box.replaceChildren(text, btn, sendBtn, hint, status, note, fallback);
 }
 
 // Clipboard first, while the page still has focus, then the chat link (as the board does).
@@ -93,6 +103,32 @@ async function copyAndOpen(row) {
     }
     note.hidden = false;
     window.location.href = 'claude://code/continue?session=' + encodeURIComponent(row.dataset.chat);
+}
+
+// A peer message straight into the session; it can't carry approvals, so the hint says so.
+async function send(row) {
+    const text = row.querySelector('.sess-text');
+    const btn = row.querySelector('.sess-send');
+    const status = row.querySelector('.sess-status');
+    if (text.value.trim() === '') {
+        text.focus();
+        return;
+    }
+    btn.disabled = true;
+    try {
+        const res = await fetch('api.php', { method: 'POST',
+            body: new URLSearchParams({ a: 'send', session_id: row.dataset.session, text: text.value }) });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || res.statusText);
+        text.value = '';
+        status.textContent = 'Sent ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        status.classList.remove('sess-fail');
+    } catch (e) {
+        status.textContent = e.message || "Couldn't send. Use Copy & open.";
+        status.classList.add('sess-fail');
+    }
+    status.hidden = false;
+    btn.disabled = false;
 }
 
 function update(row, r) {
@@ -120,6 +156,8 @@ function update(row, r) {
         return li;
     }));
     fillReply(row, r.chat_id);
+    const sendBtn = row.querySelector('.sess-send');
+    if (sendBtn) sendBtn.hidden = row.querySelector('.sess-hint').hidden = !r.can_send;
 }
 
 function render(rows) {

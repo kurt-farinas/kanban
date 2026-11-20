@@ -3,6 +3,10 @@
 require dirname(__DIR__) . '/config.php';
 require dirname(__DIR__) . '/lib.php';
 putenv('KANBAN_NO_NOTIFY=1');
+// Pipe files go to a temp folder made here and removed at the end: the tests never touch a real pipe or its file.
+define('KANBAN_PIPE_DIR', sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'kanban_pipes_test_' . getmypid());
+@mkdir(KANBAN_PIPE_DIR);
+const T_PIPE = '\\\\.\\pipe\\LOCAL\\claude-msg.1'; // a pipe name only; no test ever opens it
 
 function ok(bool $cond, string $msg): void
 {
@@ -779,6 +783,59 @@ $tests = [
         $w = list_watch($db)[0];
         ok($w['state'] === 'finished' && $w['last_message'] === null && $w['turns'][0]['message'] === null, json_encode($w));
     },
+    'send: payload is the auth line then the user line' => function (PDO $db) {
+        $token = 'tok_ABCdef0123456789';
+        pipe_save('s1', T_PIPE, $token);
+        $got = [];
+        pipe_send('s1', "Use the blue one.\nThanks", function (string $sock, string $payload) use (&$got) {
+            $got = [$sock, $payload];
+        });
+        ok($got[0] === T_PIPE, "sock: {$got[0]}");
+        ok(str_ends_with($got[1], "\n") && count($lines = explode("\n", substr($got[1], 0, -1))) === 2, json_encode($got[1]));
+        ok(json_decode($lines[0], true) === ['type' => 'auth', 'token' => $token], $lines[0]);
+        $u = json_decode($lines[1], true);
+        $c = $u['message']['content'] ?? '';
+        ok($u['type'] === 'user' && $u['message']['role'] === 'user', $lines[1]);
+        ok(str_starts_with($c, 'The owner typed this on the kanban Sessions page.') && str_ends_with($c, "Use the blue one.\nThanks"), $c);
+    },
+    'send: bad session id or pipe writes no file' => function (PDO $db) {
+        pipe_save('../x', T_PIPE, 'tok_ABCdef0123456789');
+        pipe_save('s1', 'C:\\pipe\\x', 'tok_ABCdef0123456789');
+        pipe_save('s1', '\\\\.\\pipe\\..\\PhysicalDrive0', 'tok_ABCdef0123456789');
+        pipe_save('s1', T_PIPE, 'short');
+        ok(glob(KANBAN_PIPE_DIR . '/*') === [] && !is_file(dirname(KANBAN_PIPE_DIR) . '/x.json'), json_encode(glob(KANBAN_PIPE_DIR . '/*')));
+    },
+    'send: unknown session, empty or long text refused' => function (PDO $db) {
+        $never = function () { throw new Exception('wrote to a pipe'); };
+        throws(fn() => pipe_send('nope', 'hi', $never), 'no pipe file');
+        throws(fn() => pipe_send('../nope', 'hi', $never), 'bad id');
+        pipe_save('s1', T_PIPE, 'tok_ABCdef0123456789');
+        throws(fn() => pipe_send('s1', '', $never), 'empty');
+        throws(fn() => pipe_send('s1', " \n ", $never), 'blank');
+        throws(fn() => pipe_send('s1', str_repeat('a', 4001), $never), '4001 chars');
+        pipe_send('s1', str_repeat('é', 4000), function () {}); // 4000 is allowed
+    },
+    'send: can_send without leaking the token' => function (PDO $db) {
+        watch($db, ['hook_event_name' => 'Stop']);
+        ok(list_watch($db)[0]['can_send'] === false, json_encode(list_watch($db)[0]));
+        pipe_save('w1', T_PIPE, 'tok_SECRET0123456789');
+        $json = json_encode($rows = list_watch($db));
+        ok($rows[0]['can_send'] === true, $json);
+        ok(!str_contains($json, 'tok_SECRET0123456789') && !str_contains($json, '"token"'), $json);
+    },
+    'send: the hook saves the pipe file, not the database' => function (PDO $db) {
+        watch($db, ['hook_event_name' => 'UserPromptSubmit', 'prompt' => 'hi', 'kanban_sock' => T_PIPE, 'kanban_token' => 'tok_ABCdef0123456789']);
+        $saved = (string) @file_get_contents(KANBAN_PIPE_DIR . DIRECTORY_SEPARATOR . 'w1.json');
+        ok(json_decode($saved, true) === ['sock' => T_PIPE, 'token' => 'tok_ABCdef0123456789'], $saved);
+        ok(!str_contains(json_encode($db->query('SELECT * FROM session_watch')->fetchAll()), 'tok_ABCdef'), 'token in MySQL');
+    },
+    'send: prune drops day-old pipe files' => function (PDO $db) {
+        pipe_save('old', T_PIPE, 'tok_ABCdef0123456789');
+        pipe_save('new', T_PIPE, 'tok_ABCdef0123456789');
+        touch(KANBAN_PIPE_DIR . '/old.json', time() - 86401);
+        hook_prune($db);
+        ok(!is_file(KANBAN_PIPE_DIR . '/old.json') && is_file(KANBAN_PIPE_DIR . '/new.json'), json_encode(glob(KANBAN_PIPE_DIR . '/*')));
+    },
     'notify_command_escapes_and_caps' => function (PDO $db) {
         [$cmd, $env] = notify_command('Card #5 needs you', "-Pick \"A\" or é?\r\nNext line " . str_repeat('x', 300));
         ok(str_starts_with($cmd, 'start "" /B powershell -NoProfile -WindowStyle Hidden'), $cmd);
@@ -1375,6 +1432,7 @@ foreach ($tests as $name => $fn) {
     $db->exec('DELETE FROM deploy_sync');
     $db->exec('DELETE FROM deploy_applied');
     $db->exec('DELETE FROM session_watch'); // no foreign key to cards, so the deletes above leave it
+    array_map('unlink', glob(KANBAN_PIPE_DIR . '/*') ?: []);
     try {
         $fn($db);
         echo "PASS $name\n";
@@ -1385,5 +1443,7 @@ foreach ($tests as $name => $fn) {
     }
 }
 $server->exec('DROP DATABASE kanban_test');
+array_map('unlink', glob(KANBAN_PIPE_DIR . '/*') ?: []);
+rmdir(KANBAN_PIPE_DIR);
 echo "$pass passed, $fail failed\n";
 exit($fail ? 1 : 0);

@@ -4,7 +4,8 @@
 //      a=sessions (Claude sessions seen in the last day, needs_you first, each with its card and newest 5 turns),
 //      a=report_preview&project=P&from=YYYY-MM-DD&to=YYYY-MM-DD (counts of done, underway, planned and no-section cards).
 // POST: a=add (title, project), a=move (id, col, position), a=edit (id, title, project, optional was_title/was_project: 409 conflict if the card changed), a=delete (id), a=note (id, body), a=section (id, section; blank clears),
-//       a=start_db (launches MySQL if it is not running; works without a database).
+//       a=start_db (launches MySQL if it is not running; works without a database),
+//       a=send (session_id, text: a peer message into that session's pipe; no database; 409 if the pipe is closed).
 // Requests: GET a=requests (requests + earlier requesters); POST a=request_add (body, requester, project, kind),
 //       a=request_card (id, title), a=request_delete (id).
 // Projects: GET a=projects (each with folder, colour, report name, card count and sections with ids and card counts);
@@ -17,7 +18,7 @@ require __DIR__ . '/lib.php';
 
 const GET_ACTIONS = ['list', 'card', 'events', 'plan', 'chat', 'plan_open', 'requests', 'report_preview', 'projects', 'sessions'];
 const POST_ACTIONS = ['add', 'move', 'edit', 'delete', 'note', 'section', 'start_db', 'request_add', 'request_card', 'request_delete',
-    'project_add', 'project_edit', 'project_archive', 'sections_save'];
+    'project_add', 'project_edit', 'project_archive', 'sections_save', 'send'];
 
 function out(array $data, int $code = 200): never
 {
@@ -64,7 +65,8 @@ if (!in_array($host, ['localhost', '127.0.0.1', '[::1]'], true)) {
     out(['error' => 'Use http://localhost/kanban.'], 403);
 }
 // Browsers send Sec-Fetch-Site; refuse writes from other sites' pages (curl sends none).
-if ($post && ($_SERVER['HTTP_SEC_FETCH_SITE'] ?? 'same-origin') !== 'same-origin') {
+// send reaches a live Claude session, so it also refuses a request without the header.
+if ($post && ($_SERVER['HTTP_SEC_FETCH_SITE'] ?? ($a === 'send' ? '' : 'same-origin')) !== 'same-origin') {
     out(['error' => 'Cross-site request refused.'], 403);
 }
 if (!in_array($a, [...GET_ACTIONS, ...POST_ACTIONS], true)) {
@@ -83,6 +85,14 @@ try {
         }
         exec('cscript //B //Nologo "' . __DIR__ . '\autostart\start-mysql.vbs"');
         out(['started' => true]);
+    }
+    if ($a === 'send') {
+        try {
+            pipe_send($_POST['session_id'] ?? '', $_POST['text'] ?? '');
+        } catch (RuntimeException $e) {
+            out(['error' => $e->getMessage()], 409);
+        }
+        out(['ok' => true]);
     }
     try {
         $db = db();

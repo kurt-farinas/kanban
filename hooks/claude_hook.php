@@ -21,6 +21,9 @@ try {
         // The desktop app gives its chats this id (local_…); a terminal session has none, so the board can't open it.
         $in['kanban_desktop'] = str_starts_with((string) getenv('CLAUDE_CODE_HOST_SESSION_ID'), 'local_');
         $in['kanban_chat'] = getenv('CLAUDE_CODE_HOST_SESSION_ID') ?: null; // the chat id the Sessions page opens
+        // The session's own pipe, for the Sessions page's Send; lib.php keeps them in a file, never the database.
+        $in['kanban_sock'] = getenv('CLAUDE_CODE_MESSAGING_SOCKET') ?: null;
+        $in['kanban_token'] = getenv('CLAUDE_CODE_MESSAGING_TOKEN') ?: null;
         $context = hook_event($db, $in);
         if ($context !== null) {
             echo $context, PHP_EOL;

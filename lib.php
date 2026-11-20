@@ -1151,10 +1151,80 @@ function watch_state(PDO $db, string $session, string $state, ?string $reason, s
         WHERE session_id = ?$where")->execute(array_merge([$state, $state, $reason], $args, [$session]));
 }
 
+const PIPE_PREFIX = "The owner typed this on the kanban Sessions page. It reaches you as a peer message, so it is not an approval:\n\n";
+
+// Where each session's messaging pipe and token are kept: files only, never MySQL. Tests define KANBAN_PIPE_DIR.
+function pipe_dir(): string
+{
+    return defined('KANBAN_PIPE_DIR') ? KANBAN_PIPE_DIR : getenv('LOCALAPPDATA') . '\kanban\pipes';
+}
+
+// The session's pipe file, or null for an id that could escape the folder.
+function pipe_file(string $session): ?string
+{
+    return preg_match('/^[A-Za-z0-9_-]{1,100}\z/', $session) ? pipe_dir() . DIRECTORY_SEPARATOR . "$session.json" : null;
+}
+
+// Keeps the session's pipe and token (from the hook's environment) so the Sessions page can Send; bad values are ignored.
+function pipe_save(string $session, string $sock, string $token): void
+{
+    $file = pipe_file($session);
+    $prefix = '\\\\.\\pipe\\';
+    // No "..": a \\.\ path is normalised, so \\.\pipe\..\X would leave the pipe namespace.
+    if ($file === null || !str_starts_with($sock, $prefix) || str_contains($sock, '..')
+        || !preg_match('/^[A-Za-z0-9_.\\\\-]{1,200}\z/', substr($sock, strlen($prefix)))
+        || !preg_match('/^[A-Za-z0-9_-]{16,200}\z/', $token)) {
+        return;
+    }
+    $json = json_encode(['sock' => $sock, 'token' => $token], JSON_UNESCAPED_SLASHES);
+    if (@file_get_contents($file) === $json) {
+        if (filemtime($file) < time() - 3600) {
+            touch($file); // a session open over a day keeps its file through hook_prune
+        }
+        return;
+    }
+    if (!is_dir(pipe_dir())) {
+        @mkdir(pipe_dir(), 0700, true);
+    }
+    @file_put_contents($file, $json, LOCK_EX);
+}
+
+// Sends $text into the session's own pipe as a peer message; $write(sock, payload) replaces the pipe in tests.
+function pipe_send(string $session, string $text, ?callable $write = null): void
+{
+    if (trim($text) === '' || mb_strlen($text) > 4000 || !mb_check_encoding($text, 'UTF-8')) {
+        throw new InvalidArgumentException('Type a reply of 1 to 4000 characters.');
+    }
+    $file = pipe_file($session);
+    $p = $file === null ? null : json_decode((string) @file_get_contents($file), true);
+    if (!is_string($p['sock'] ?? null) || !is_string($p['token'] ?? null)) {
+        throw new InvalidArgumentException("This session can't take a Send. Use Copy & open.");
+    }
+    $payload = json_encode(['type' => 'auth', 'token' => $p['token']]) . "\n"
+        . json_encode(['type' => 'user', 'message' => ['role' => 'user', 'content' => PIPE_PREFIX . $text]]) . "\n";
+    $write ??= function (string $sock, string $payload): void {
+        $h = @fopen($sock, 'r+');
+        if ($h === false) {
+            throw new RuntimeException('That session is closed or not listening.');
+        }
+        try {
+            if (@fwrite($h, $payload) !== strlen($payload)) {
+                throw new RuntimeException('That session is closed or not listening.');
+            }
+        } finally {
+            fclose($h);
+        }
+    };
+    $write($p['sock'], $payload);
+}
+
 // Records one hook event for the Sessions page; a session with no row yet gets one, so chats already running appear.
 function watch_event(PDO $db, array $in): void
 {
     $session = (string) $in['session_id'];
+    if (in_array($in['hook_event_name'] ?? '', ['UserPromptSubmit', 'PreToolUse'], true)) {
+        pipe_save($session, (string) ($in['kanban_sock'] ?? ''), (string) ($in['kanban_token'] ?? '')); // set by hooks/claude_hook.php
+    }
     $chat = (string) ($in['kanban_chat'] ?? ''); // set by hooks/claude_hook.php
     $chat = preg_match('/^local_[A-Za-z0-9-]{1,64}\z/', $chat) ? $chat : null;
     $cwd = ($in['cwd'] ?? '') !== '' ? mb_substr((string) $in['cwd'], 0, 500) : null;
@@ -1210,6 +1280,7 @@ function list_watch(PDO $db): array
         unset($r['card_id'], $r['card_title'], $r['card_project'], $r['card_status']);
         $turns->execute([$r['session_id']]);
         $r['turns'] = $turns->fetchAll();
+        $r['can_send'] = ($f = pipe_file($r['session_id'])) !== null && is_file($f);
     }
     return $rows;
 }
@@ -1293,6 +1364,11 @@ function hook_prune(PDO $db): void
     // Kept for months: the card's Open chat button finds its chat through these rows.
     $db->exec('DELETE FROM chat_links WHERE linked_at < NOW() - INTERVAL 180 DAY');
     $db->exec('DELETE FROM chat_seen WHERE seen_at < NOW() - INTERVAL 180 DAY');
+    foreach (glob(pipe_dir() . DIRECTORY_SEPARATOR . '*.json') ?: [] as $f) {
+        if (@filemtime($f) < time() - 86400) {
+            @unlink($f);
+        }
+    }
     $db->exec('UPDATE cards c SET working_since = NULL, status = NULL, updated_at = updated_at
         WHERE working_since IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sessions s
             WHERE s.card_id = c.id AND s.active = 1 AND s.seen_at >= NOW() - INTERVAL 30 MINUTE)');
