@@ -815,6 +815,12 @@ $tests = [
         throws(fn() => pipe_send('s1', str_repeat('a', 4001), $never), '4001 chars');
         pipe_send('s1', str_repeat('é', 4000), function () {}); // 4000 is allowed
     },
+    'send: a planted file with a bad pipe is refused' => function (PDO $db) {
+        file_put_contents(KANBAN_PIPE_DIR . '/w1.json', json_encode(['sock' => 'C:\\Windows\\win.ini', 'token' => str_repeat('a', 32)]));
+        $wrote = false;
+        throws(fn() => pipe_send('w1', 'hi', function () use (&$wrote) { $wrote = true; }), 'planted sock');
+        ok(!$wrote, 'wrote to a planted path');
+    },
     'send: can_send without leaking the token' => function (PDO $db) {
         watch($db, ['hook_event_name' => 'Stop']);
         ok(list_watch($db)[0]['can_send'] === false, json_encode(list_watch($db)[0]));

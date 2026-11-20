@@ -88,7 +88,11 @@ try {
     }
     if ($a === 'send') {
         try {
-            pipe_send($_POST['session_id'] ?? '', $_POST['text'] ?? '');
+            [$sid, $text] = [$_POST['session_id'] ?? '', $_POST['text'] ?? ''];
+            if (!is_string($sid) || !is_string($text)) {
+                out(['error' => 'Type a reply of 1 to 4000 characters.'], 400);
+            }
+            pipe_send($sid, $text);
         } catch (RuntimeException $e) {
             out(['error' => $e->getMessage()], 409);
         }

@@ -1165,15 +1165,21 @@ function pipe_file(string $session): ?string
     return preg_match('/^[A-Za-z0-9_-]{1,100}\z/', $session) ? pipe_dir() . DIRECTORY_SEPARATOR . "$session.json" : null;
 }
 
+// A named pipe and token of the shape Claude Code gives its sessions.
+function pipe_valid(string $sock, string $token): bool
+{
+    $prefix = '\\\\.\\pipe\\';
+    // No "..": a \\.\ path is normalised, so \\.\pipe\..\X would leave the pipe namespace.
+    return str_starts_with($sock, $prefix) && !str_contains($sock, '..')
+        && preg_match('/^[A-Za-z0-9_.\\\\-]{1,200}\z/', substr($sock, strlen($prefix)))
+        && preg_match('/^[A-Za-z0-9_-]{16,200}\z/', $token);
+}
+
 // Keeps the session's pipe and token (from the hook's environment) so the Sessions page can Send; bad values are ignored.
 function pipe_save(string $session, string $sock, string $token): void
 {
     $file = pipe_file($session);
-    $prefix = '\\\\.\\pipe\\';
-    // No "..": a \\.\ path is normalised, so \\.\pipe\..\X would leave the pipe namespace.
-    if ($file === null || !str_starts_with($sock, $prefix) || str_contains($sock, '..')
-        || !preg_match('/^[A-Za-z0-9_.\\\\-]{1,200}\z/', substr($sock, strlen($prefix)))
-        || !preg_match('/^[A-Za-z0-9_-]{16,200}\z/', $token)) {
+    if ($file === null || !pipe_valid($sock, $token)) {
         return;
     }
     $json = json_encode(['sock' => $sock, 'token' => $token], JSON_UNESCAPED_SLASHES);
@@ -1197,11 +1203,14 @@ function pipe_send(string $session, string $text, ?callable $write = null): void
     }
     $file = pipe_file($session);
     $p = $file === null ? null : json_decode((string) @file_get_contents($file), true);
-    if (!is_string($p['sock'] ?? null) || !is_string($p['token'] ?? null)) {
+    // Checked again here: the file could have been changed since the hook saved it.
+    if (!is_string($p['sock'] ?? null) || !is_string($p['token'] ?? null) || !pipe_valid($p['sock'], $p['token'])) {
         throw new InvalidArgumentException("This session can't take a Send. Use Copy & open.");
     }
     $payload = json_encode(['type' => 'auth', 'token' => $p['token']]) . "\n"
         . json_encode(['type' => 'user', 'message' => ['role' => 'user', 'content' => PIPE_PREFIX . $text]]) . "\n";
+    // shortcut: no write timeout or delivery receipt; the payload is under 20 KB, so a live pipe takes it at once.
+    // Upgrade if a send ever hangs or shows "Sent" for a message the session never got.
     $write ??= function (string $sock, string $payload): void {
         $h = @fopen($sock, 'r+');
         if ($h === false) {
