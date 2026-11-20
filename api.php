@@ -1,6 +1,7 @@
 <?php
 // JSON API for the web board.
 // GET: a=list[&project=Name] (first moves cards named in new verified DEPLOYMENTS.md entries to Live), a=card&id=N (card + notes), a=events[&after=N] (50 newest; with after, up to 50 newer than event N, oldest first), a=plan&id=N (markdown), a=chat&id=N (url + title of the card's desktop-app chat; 404 if none),
+//      a=sessions (Claude sessions seen in the last day, needs_you first, each with its card and newest 5 turns),
 //      a=report_preview&project=P&from=YYYY-MM-DD&to=YYYY-MM-DD (counts of done, underway, planned and no-section cards).
 // POST: a=add (title, project), a=move (id, col, position), a=edit (id, title, project, optional was_title/was_project: 409 conflict if the card changed), a=delete (id), a=note (id, body), a=section (id, section; blank clears),
 //       a=start_db (launches MySQL if it is not running; works without a database).
@@ -14,7 +15,7 @@
 require __DIR__ . '/config.php';
 require __DIR__ . '/lib.php';
 
-const GET_ACTIONS = ['list', 'card', 'events', 'plan', 'chat', 'plan_open', 'requests', 'report_preview', 'projects'];
+const GET_ACTIONS = ['list', 'card', 'events', 'plan', 'chat', 'plan_open', 'requests', 'report_preview', 'projects', 'sessions'];
 const POST_ACTIONS = ['add', 'move', 'edit', 'delete', 'note', 'section', 'start_db', 'request_add', 'request_card', 'request_delete',
     'project_add', 'project_edit', 'project_archive', 'sections_save'];
 
@@ -104,7 +105,10 @@ try {
                 'columns' => COLUMNS,
                 'version' => board_version(),
                 'backup' => backup_status(backup_dir(), backup_copy_dir()),
+                'needs_you' => needs_you_count($db),
             ]);
+        case 'sessions':
+            out(['sessions' => list_watch($db)]);
         case 'card':
             $id = int_param('id');
             out(['card' => get_card($db, $id), 'notes' => list_notes($db, $id)]);

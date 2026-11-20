@@ -751,6 +751,9 @@ function render(data) {
     noticeBlocks(data.cards);
     noticeWorking(data.cards);
     showBackup(data.backup);
+    const sessions = document.getElementById('sessions-link');
+    sessions.textContent = data.needs_you > 0 ? `Sessions · ${data.needs_you}` : 'Sessions';
+    sessions.classList.toggle('bar-btn-alert', data.needs_you > 0);
 }
 
 // Warns when the newest backup is 2+ days old (by this browser's date) or never reached the copy folder.
