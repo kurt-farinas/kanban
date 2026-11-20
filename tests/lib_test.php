@@ -139,6 +139,12 @@ function error_of(callable $fn): string
     throw new Exception('expected InvalidArgumentException');
 }
 
+// One hook event for the watch tests' session.
+function watch(PDO $db, array $e): void
+{
+    hook_event($db, ['session_id' => 'w1'] + $e);
+}
+
 $tests = [
     'list_cards_carries_notes_text' => function (PDO $db) {
         $id = add_card($db, 'A', 'Alpha', 'user');
@@ -677,6 +683,77 @@ $tests = [
         hook_event($db, ['session_id' => 's1', 'hook_event_name' => 'StopFailure']);
         $c = card($db, $id);
         ok($c['working_since'] === null && $c['status'] === null, 'dot or status left on');
+    },
+    'watch: question stops as needs_you' => function (PDO $db) {
+        watch($db, ['hook_event_name' => 'UserPromptSubmit', 'prompt' => 'hi', 'kanban_chat' => 'local_abc']);
+        watch($db, ['hook_event_name' => 'Stop', 'last_assistant_message' => "Done.\n\nWhich one, A or B?"]);
+        $w = list_watch($db)[0];
+        ok($w['state'] === 'needs_you' && $w['chat_id'] === 'local_abc', json_encode($w));
+        ok($w['last_message'] === "Done.\n\nWhich one, A or B?" && count($w['turns']) === 1, json_encode($w));
+        ok(needs_you_count($db) === 1, 'count ' . needs_you_count($db));
+    },
+    'watch: plain stop is finished' => function (PDO $db) {
+        watch($db, ['hook_event_name' => 'Stop', 'last_assistant_message' => 'All tests pass.']);
+        ok(list_watch($db)[0]['state'] === 'finished', list_watch($db)[0]['state']);
+        ok(needs_you_count($db) === 0, 'count ' . needs_you_count($db));
+    },
+    'watch: question mid-message only' => function (PDO $db) {
+        watch($db, ['hook_event_name' => 'Stop', 'last_assistant_message' => "Why? Because.\n\nAll done."]);
+        ok(list_watch($db)[0]['state'] === 'finished', list_watch($db)[0]['state']);
+    },
+    'watch: permission prompt then tool' => function (PDO $db) {
+        $ask = 'Claude needs your permission to use Bash';
+        watch($db, ['hook_event_name' => 'Notification', 'notification_type' => 'permission_prompt', 'message' => $ask]);
+        $w = list_watch($db)[0];
+        ok($w['state'] === 'needs_you' && $w['needs_reason'] === $ask, json_encode($w));
+        watch($db, ['hook_event_name' => 'PostToolUse']);
+        $w = list_watch($db)[0];
+        ok($w['state'] === 'working' && $w['needs_reason'] === null, json_encode($w));
+    },
+    'watch: stop failure' => function (PDO $db) {
+        watch($db, ['hook_event_name' => 'StopFailure']);
+        $w = list_watch($db)[0];
+        ok($w['state'] === 'needs_you' && $w['needs_reason'] === 'The turn ended on an error', json_encode($w));
+    },
+    'watch: keeps 10 turns, lists 5' => function (PDO $db) {
+        for ($i = 1; $i <= 12; $i++) {
+            watch($db, ['hook_event_name' => 'Stop', 'last_assistant_message' => "m$i"]);
+        }
+        ok($db->query('SELECT COUNT(*) FROM session_turns')->fetchColumn() == 10, 'turns not capped at 10');
+        $t = list_watch($db)[0]['turns'];
+        ok(count($t) === 5 && array_column($t, 'message') === ['m12', 'm11', 'm10', 'm9', 'm8'], json_encode($t));
+    },
+    'watch: card joined' => function (PDO $db) {
+        $id = add_card($db, 'A', 'Alpha', 'user');
+        watch($db, ['hook_event_name' => 'UserPromptSubmit', 'prompt' => "Build card #$id (Alpha): A"]);
+        $c = list_watch($db)[0]['card'];
+        ok($c['id'] === $id && $c['title'] === 'A' && $c['project'] === 'Alpha', json_encode($c));
+    },
+    'watch: bad chat id ignored' => function (PDO $db) {
+        watch($db, ['hook_event_name' => 'UserPromptSubmit', 'prompt' => 'hi', 'kanban_chat' => 'local_<b>']);
+        ok(list_watch($db)[0]['chat_id'] === null, json_encode(list_watch($db)[0]));
+    },
+    'watch: long message cut' => function (PDO $db) {
+        watch($db, ['hook_event_name' => 'Stop', 'last_assistant_message' => str_repeat('a', 20005)]);
+        $m = list_watch($db)[0]['last_message'];
+        ok(mb_strlen($m) === 20000 && str_ends_with($m, '…'), 'length ' . mb_strlen($m));
+    },
+    'watch: tool call after stop relights' => function (PDO $db) {
+        watch($db, ['hook_event_name' => 'Stop', 'last_assistant_message' => 'All done.']);
+        watch($db, ['hook_event_name' => 'PreToolUse']);
+        ok(list_watch($db)[0]['state'] === 'working', list_watch($db)[0]['state']);
+    },
+    'watch: tool call keeps permission wait' => function (PDO $db) {
+        $ask = 'Claude needs your permission to use Bash';
+        watch($db, ['hook_event_name' => 'Notification', 'notification_type' => 'permission_prompt', 'message' => $ask]);
+        watch($db, ['hook_event_name' => 'PreToolUse']);
+        $w = list_watch($db)[0];
+        ok($w['state'] === 'needs_you' && $w['needs_reason'] === $ask, json_encode($w));
+    },
+    'watch: stop without message' => function (PDO $db) {
+        watch($db, ['hook_event_name' => 'Stop']);
+        $w = list_watch($db)[0];
+        ok($w['state'] === 'finished' && $w['last_message'] === null && $w['turns'][0]['message'] === null, json_encode($w));
     },
     'notify_command_escapes_and_caps' => function (PDO $db) {
         [$cmd, $env] = notify_command('Card #5 needs you', "-Pick \"A\" or é?\r\nNext line " . str_repeat('x', 300));
@@ -1273,6 +1350,7 @@ foreach ($tests as $name => $fn) {
     $db->exec('DELETE FROM events');
     $db->exec('DELETE FROM deploy_sync');
     $db->exec('DELETE FROM deploy_applied');
+    $db->exec('DELETE FROM session_watch'); // no foreign key to cards, so the deletes above leave it
     try {
         $fn($db);
         echo "PASS $name\n";

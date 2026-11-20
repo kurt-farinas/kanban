@@ -6,7 +6,7 @@ const STUCK_COLUMNS = ['planning', 'building', 'review', 'test'];
 // Newest file time of the code the page runs; an open board reloads itself when this changes.
 function board_version(): int
 {
-    $files = ['index.php', 'app.js', 'style.css', 'api.php', 'lib.php'];
+    $files = ['index.php', 'app.js', 'style.css', 'api.php', 'lib.php', 'sessions.php', 'sessions.js'];
     return max(array_map(fn($f) => (int) @filemtime(__DIR__ . '/' . $f), $files));
 }
 
@@ -1087,6 +1087,7 @@ function hook_event(PDO $db, array $in): ?string
     if ($session === '') {
         return null;
     }
+    watch_event($db, $in);
     $desktop = isset($in['kanban_desktop']) ? (bool) $in['kanban_desktop'] : null; // set by hooks/claude_hook.php
     $context = null;
     switch ($in['hook_event_name'] ?? '') {
@@ -1118,6 +1119,101 @@ function hook_event(PDO $db, array $in): ?string
     }
     hook_prune($db);
     return $context;
+}
+
+const WATCH_ERROR = 'The turn ended on an error';
+
+// True when the message ends by asking something: its last paragraph holds a "?" (one mid-message doesn't count).
+function asks_question(string $msg): bool
+{
+    $paras = preg_split('/\R[ \t]*\R/u', trim($msg)) ?: [];
+    return str_contains((string) end($paras), '?');
+}
+
+// A message as the Sessions page keeps it: null when empty, cut to 20,000 characters so one huge reply can't bloat the table.
+function watch_text(string $msg): ?string
+{
+    if ($msg === '') {
+        return null;
+    }
+    return mb_strlen($msg) > 20000 ? mb_substr($msg, 0, 19999) . '…' : $msg;
+}
+
+// Sets a watched session's state; state_since is assigned first because MySQL reads already-updated columns.
+// $also: extra "col = ?" assignments with $args; $where: a fixed extra condition.
+function watch_state(PDO $db, string $session, string $state, ?string $reason, string $also = '', array $args = [], string $where = ''): void
+{
+    $db->prepare("UPDATE session_watch SET state_since = IF(state = ?, state_since, NOW()), state = ?, needs_reason = ?$also
+        WHERE session_id = ?$where")->execute(array_merge([$state, $state, $reason], $args, [$session]));
+}
+
+// Records one hook event for the Sessions page; a session with no row yet gets one, so chats already running appear.
+function watch_event(PDO $db, array $in): void
+{
+    $session = (string) $in['session_id'];
+    $chat = (string) ($in['kanban_chat'] ?? ''); // set by hooks/claude_hook.php
+    $chat = preg_match('/^local_[A-Za-z0-9-]{1,64}$/', $chat) ? $chat : null;
+    $cwd = ($in['cwd'] ?? '') !== '' ? (string) $in['cwd'] : null;
+    $db->prepare('INSERT INTO session_watch (session_id, chat_id, cwd) VALUES (?, ?, ?)
+        ON DUPLICATE KEY UPDATE seen_at = NOW(), chat_id = COALESCE(VALUES(chat_id), chat_id), cwd = COALESCE(VALUES(cwd), cwd)')
+        ->execute([$session, $chat, $cwd]);
+    switch ($in['hook_event_name'] ?? '') {
+        case 'UserPromptSubmit':
+            watch_state($db, $session, 'working', null, ', turn_started_at = NOW()');
+            break;
+        case 'PreToolUse':
+            // A permission wait stays: a parallel subagent's tool call must not hide an approval still pending.
+            watch_state($db, $session, 'working', null, '', [],
+                " AND NOT (state = 'needs_you' AND COALESCE(needs_reason, '" . WATCH_ERROR . "') <> '" . WATCH_ERROR . "')");
+            break;
+        case 'PostToolUse':
+            watch_state($db, $session, 'working', null, '', [], " AND state = 'needs_you'");
+            break;
+        case 'Notification':
+            if (($in['notification_type'] ?? '') === 'permission_prompt') {
+                watch_state($db, $session, 'needs_you', mb_substr((string) ($in['message'] ?? ''), 0, 200));
+            }
+            break;
+        case 'Stop':
+        case 'StopFailure':
+            $msg = watch_text((string) ($in['last_assistant_message'] ?? ''));
+            $db->prepare('INSERT INTO session_turns (session_id, started_at, message)
+                SELECT session_id, turn_started_at, ? FROM session_watch WHERE session_id = ?')->execute([$msg, $session]);
+            $failed = $in['hook_event_name'] === 'StopFailure';
+            $state = $failed || asks_question((string) $msg) ? 'needs_you' : 'finished';
+            watch_state($db, $session, $state, $failed ? WATCH_ERROR : null, ', last_message = ?', [$msg]);
+            // Keeps the newest 10; the derived table lets MySQL read the table it deletes from.
+            $db->prepare('DELETE FROM session_turns WHERE session_id = ? AND id <= (SELECT id FROM
+                (SELECT id FROM session_turns WHERE session_id = ? ORDER BY id DESC LIMIT 1 OFFSET 10) t)')->execute([$session, $session]);
+            break;
+    }
+}
+
+// Sessions seen in the last day for the Sessions page: needs_you first, then working, then finished, newest first in each.
+function list_watch(PDO $db): array
+{
+    $rows = $db->query("SELECT w.session_id, w.chat_id, w.cwd, w.state, w.state_since, w.needs_reason, w.turn_started_at,
+            w.seen_at, w.last_message, c.id AS card_id, c.title AS card_title, p.name AS card_project, c.status AS card_status
+        FROM session_watch w LEFT JOIN sessions s ON s.session_id = w.session_id
+            LEFT JOIN cards c ON c.id = s.card_id LEFT JOIN projects p ON p.id = c.project_id
+        WHERE w.seen_at >= NOW() - INTERVAL 24 HOUR
+        ORDER BY FIELD(w.state, 'needs_you', 'working', 'finished'), w.seen_at DESC")->fetchAll();
+    $turns = $db->prepare('SELECT started_at, ended_at, message FROM session_turns WHERE session_id = ? ORDER BY id DESC LIMIT 5');
+    foreach ($rows as &$r) {
+        $r['card'] = $r['card_id'] === null ? null
+            : ['id' => $r['card_id'], 'title' => $r['card_title'], 'project' => $r['card_project'], 'status' => $r['card_status']];
+        unset($r['card_id'], $r['card_title'], $r['card_project'], $r['card_status']);
+        $turns->execute([$r['session_id']]);
+        $r['turns'] = $turns->fetchAll();
+    }
+    return $rows;
+}
+
+// The board's Sessions count: sessions waiting on the owner, seen in the last day.
+function needs_you_count(PDO $db): int
+{
+    return (int) $db->query("SELECT COUNT(*) FROM session_watch
+        WHERE state = 'needs_you' AND seen_at >= NOW() - INTERVAL 24 HOUR")->fetchColumn();
 }
 
 // True only the first time the hook sees this chat's prompt.
@@ -1188,6 +1284,7 @@ function hook_new_chat_card(PDO $db, string $session, string $cwd, string $promp
 function hook_prune(PDO $db): void
 {
     $db->exec('DELETE FROM sessions WHERE seen_at < NOW() - INTERVAL 24 HOUR');
+    $db->exec('DELETE FROM session_watch WHERE seen_at < NOW() - INTERVAL 24 HOUR'); // its turns go by cascade
     // Kept for months: the card's Open chat button finds its chat through these rows.
     $db->exec('DELETE FROM chat_links WHERE linked_at < NOW() - INTERVAL 180 DAY');
     $db->exec('DELETE FROM chat_seen WHERE seen_at < NOW() - INTERVAL 180 DAY');

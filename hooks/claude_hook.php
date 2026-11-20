@@ -1,5 +1,5 @@
 <?php
-// Claude Code hook for UserPromptSubmit, PreToolUse, PostToolUse, Stop and StopFailure: keeps each card's working dot right.
+// Claude Code hook for UserPromptSubmit, PreToolUse, PostToolUse, Notification, Stop and StopFailure: keeps each card's working dot right.
 // Never disturbs Claude: exits 0 on any error, and prints only a new chat's card note (UserPromptSubmit stdout goes into
 // Claude's context).
 ini_set('display_errors', '0');
@@ -20,6 +20,7 @@ try {
         @unlink($down);
         // The desktop app gives its chats this id (local_…); a terminal session has none, so the board can't open it.
         $in['kanban_desktop'] = str_starts_with((string) getenv('CLAUDE_CODE_HOST_SESSION_ID'), 'local_');
+        $in['kanban_chat'] = getenv('CLAUDE_CODE_HOST_SESSION_ID') ?: null; // the chat id the Sessions page opens
         $context = hook_event($db, $in);
         if ($context !== null) {
             echo $context, PHP_EOL;
