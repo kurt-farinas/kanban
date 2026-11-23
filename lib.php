@@ -865,7 +865,8 @@ function claude_prompt(array $card): ?string
     $id = $card['id'];
     $plan = $card['plan_path'] ?? null;
     [$verb, $ask] = [
-        'planning' => ['Plan', 'Use the feature-planner skill.'],
+        // Links can't pick the model (claude://code/new takes q/prompt, folder, file only; checked 2026-11-23), so the chat checks itself.
+        'planning' => ['Plan', 'Use the feature-planner skill. This is the Fable 5.2 planner session: if this chat is not on Fable 5.2, say so in one line before planning.'],
         'building' => ['Build', $plan ? "Follow the plan in $plan." : "There is no plan file yet, so read the card's notes first."],
         'review' => ['Review', 'Check the changes against ' . ($plan ? "the plan in $plan." : "the card's notes.")],
         'live' => ['Deploy', "Follow the project's deploy rules and log it in DEPLOYMENTS.md with Card: #$id."],

@@ -247,13 +247,13 @@ $tests = [
         $card = ['id' => 3, 'title' => 'T', 'project' => 'Beta'];
         $p = fn($col, $title = 'T', $plan = null) => prompt_of(claude_link(['col' => $col, 'title' => $title, 'plan_path' => $plan] + $card, 'f'));
         $plan = 'C:\p\plan.md';
-        ok($p('planning') === 'Plan card #3 (Beta): T. Use the feature-planner skill.', $p('planning'));
+        ok($p('planning') === 'Plan card #3 (Beta): T. Use the feature-planner skill. This is the Fable 5.2 planner session: if this chat is not on Fable 5.2, say so in one line before planning.', $p('planning'));
         ok($p('building') === "Build card #3 (Beta): T. There is no plan file yet, so read the card's notes first.", $p('building'));
         ok($p('building', 'T', $plan) === 'Build card #3 (Beta): T. Follow the plan in C:\p\plan.md.', $p('building', 'T', $plan));
         ok($p('review') === "Review card #3 (Beta): T. Check the changes against the card's notes.", $p('review'));
         ok($p('review', 'T', $plan) === 'Review card #3 (Beta): T. Check the changes against the plan in C:\p\plan.md.', $p('review', 'T', $plan));
         ok($p('live') === "Deploy card #3 (Beta): T. Follow the project's deploy rules and log it in DEPLOYMENTS.md with Card: #3.", $p('live'));
-        ok($p('planning', 'Fix it.') === 'Plan card #3 (Beta): Fix it. Use the feature-planner skill.', 'double full stop');
+        ok($p('planning', 'Fix it.') === 'Plan card #3 (Beta): Fix it. Use the feature-planner skill. This is the Fable 5.2 planner session: if this chat is not on Fable 5.2, say so in one line before planning.', 'double full stop');
         foreach (['planning', 'building', 'review', 'live'] as $col) {
             ok(!str_starts_with($p($col), '/'), "$col starts with a slash: the app turns it into a full-width one");
             ok(card_from_prompt($p($col)) === 3, "$col prompt doesn't link the chat");
