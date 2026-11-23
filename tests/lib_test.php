@@ -249,7 +249,7 @@ $tests = [
         $plan = 'C:\p\plan.md';
         ok($p('planning') === 'Plan card #3 (Beta): T. Use the feature-planner skill. This is the Fable 5.2 planner session: if this chat is not on Fable 5.2, say so in one line before planning.', $p('planning'));
         ok($p('building') === "Build card #3 (Beta): T. There is no plan file yet, so read the card's notes first.", $p('building'));
-        ok($p('building', 'T', $plan) === 'Build card #3 (Beta): T. Follow the plan in C:\p\plan.md.', $p('building', 'T', $plan));
+        ok($p('building', 'T', $plan) === 'Build card #3 (Beta): T. Follow the plan in C:\p\plan.md, starting with its Handoff block.', $p('building', 'T', $plan));
         ok($p('review') === "Review card #3 (Beta): T. Check the changes against the card's notes.", $p('review'));
         ok($p('review', 'T', $plan) === 'Review card #3 (Beta): T. Check the changes against the plan in C:\p\plan.md.', $p('review', 'T', $plan));
         ok($p('live') === "Deploy card #3 (Beta): T. Follow the project's deploy rules and log it in DEPLOYMENTS.md with Card: #3.", $p('live'));
