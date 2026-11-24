@@ -653,6 +653,7 @@ button:disabled { opacity: 0.6; cursor: default; }
 .card.compact .compact-meta .live-since, .card.compact .compact-meta .card-actions { margin-left: auto; }
 .card.compact:hover .live-since, .card.compact:focus-within .live-since { display: none; }
 .card.compact .card-id, .card.compact .live-since { flex: none; font-size: 12px; color: var(--muted); }
+.tags .card-id { align-self: center; font-size: 12px; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
 .proj-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
 .proj-dot[data-color="purple"] { background: rgb(127, 119, 221); }
 .proj-dot[data-color="teal"] { background: rgb(29, 158, 117); }
