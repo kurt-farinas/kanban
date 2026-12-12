@@ -38,6 +38,7 @@ header('Cache-Control: no-cache');
         <button type="button" id="report-open" class="bar-btn" data-needs-db>Make report</button>
         <button type="button" id="projects-open" class="bar-btn" data-needs-db>Projects</button>
         <button type="button" id="needs-you" class="bar-btn bar-btn-alert" data-quick="needs_you" aria-pressed="false" hidden>Needs you</button>
+        <a class="bar-btn" href="inbox.php">Inbox</a>
         <button type="button" id="requests-toggle" class="bar-btn" aria-expanded="false" aria-controls="requests">Requests</button>
         <button type="button" id="activity-toggle" class="bar-btn" aria-expanded="false" aria-controls="activity">Activity</button>
         <button type="button" id="theme" class="bar-btn" aria-label="Switch theme">Light</button>

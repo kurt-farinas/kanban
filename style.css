@@ -119,6 +119,15 @@ body.offline .card-actions { display: none; }
 }
 
 .bar-btn:hover, .bar-btn[aria-expanded="true"] { color: var(--text); border-color: var(--accent); }
+a.bar-btn { text-decoration: none; }
+
+/* Inbox page: one row per Max session, amber when it waits on the owner. */
+.inbox { padding: 16px 20px; }
+.inbox table { border-collapse: collapse; }
+.inbox th, .inbox td { padding: 6px 16px 6px 0; text-align: left; border-bottom: 1px solid var(--border); }
+.inbox th { color: var(--muted); font-weight: 500; }
+.inbox tr.needs td { color: var(--warn); }
+
 /* Claude sessions waiting on the owner: amber like the backup chip. */
 .bar-btn-alert, .bar-btn-alert:hover { color: var(--warn); background: var(--warn-soft); border-color: var(--warn); }
 

@@ -373,6 +373,7 @@ $tests = [
         ok(card_from_prompt('Build the plan for card #13 (Alpha): x') === 13, 'build prompt');
         ok(card_from_prompt('Review the code for card #14 (Alpha): x') === 14, 'review prompt');
         ok(card_from_prompt('Deploy card #15 (Alpha): x') === 15, 'deploy prompt');
+        ok(card_from_prompt('Fix card #12 (Alpha): x') === 12, 'small-job prompt');
         ok(card_from_prompt("\n  Update the plan for card #16 (Alpha): x") === 16, 'update plan prompt');
         ok(card_from_prompt('Deploy card #1500') === 1500 && card_from_prompt('Deploy card #15x') === null, 'id boundary');
         // A prompt that only mentions a card (a message to a subagent, say) must not link this chat.
@@ -1344,6 +1345,42 @@ $tests = [
                 @rmdir($d);
             }
         }
+    },
+    // The inbox page reads what the Max watcher wrote; a file it stopped writing must not look live.
+    'inbox_rows_states_cards_and_stale_file' => function () {
+        $now = strtotime('2026-12-12T14:10:00+08:00');
+        $row = fn($name, $status, $state, $origin = null) => ['name' => $name, 'origin' => $origin ?? $name,
+            'status' => $status, 'state' => $state, 'since' => '2026-12-12T14:00:00+08:00'];
+        $status = ['updatedAt' => '2026-12-12T14:09:00+08:00', 'sessions' => [
+            $row('planner-9', 'waiting', 'blocked'), $row('builder-9', 'busy', 'working'), $row('builder-8', 'idle', 'done'),
+            $row('fix-inbox', 'idle', 'done', 'planner-7'), $row('pr-515', 'idle', 'blocked'),
+        ]];
+        $got = json_encode(array_map(fn($r) => [$r['name'], $r['state'], $r['card'], $r['minutes']], inbox_rows($status, $now)));
+        ok($got === json_encode([['planner-9', 'needs you', 9, 10], ['builder-9', 'working', 9, 10], ['builder-8', 'finished', 8, 10],
+            ['fix-inbox', 'needs you', 7, 10], ['pr-515', 'needs you', null, 10]]), $got);
+        ok(inbox_rows($status, $now + 120) === null, 'a stale file reads as no watcher');
+        ok(inbox_rows(null, $now) === null, 'no file reads as no watcher');
+    },
+    // The new watcher says each row's setup, role and card; the inbox's own window stays off the page.
+    'inbox_rows_uses_side_role_and_card' => function () {
+        $now = strtotime('2026-12-12T14:10:00+08:00');
+        $row = fn($name, $status, $role, $card = null, $side = 'One', $state = null) => ['name' => $name, 'origin' => $name,
+            'status' => $status, 'state' => $state, 'since' => '2026-12-12T14:00:00+08:00', 'side' => $side, 'role' => $role, 'card' => $card];
+        $got = inbox_rows(['updatedAt' => '2026-12-12T14:09:00+08:00', 'sessions' => [
+            $row('no-prefix', 'idle', 'hub', 397, 'Two', 'done'), $row('pr-515', 'resting', 'hub'),
+            $row('builder-8', 'idle', 'builder', 8, 'One', 'blocked'), $row('builder-9', 'waiting', 'builder', 9),
+            $row('planner-6', 'busy', 'hub', 6), $row('planner-5', null, 'hub', 5, 'One', 'done'),
+            $row('my-window', 'busy', 'window', null, 'Two'), $row('planner-7', 'idle', 'hub'),
+            $row('inbox-max', 'idle', 'window'),
+        ]], $now);
+        $got = json_encode(array_map(fn($r) => [$r['name'], $r['side'], $r['state'], $r['card']], $got));
+        ok($got === json_encode([['no-prefix', 'Two', 'needs you', 397], ['pr-515', 'One', 'needs you', null],
+            ['builder-8', 'One', 'finished', 8], ['builder-9', 'One', 'needs you', 9], ['planner-6', 'One', 'working', 6],
+            ['planner-5', 'One', 'finished', 5], ['my-window', 'Two', 'in its own window', null],
+            ['planner-7', 'One', 'needs you', null]]), $got);
+        $old = inbox_rows(['updatedAt' => '2026-12-12T14:09:00+08:00', 'sessions' => [
+            ['name' => 'planner-9', 'status' => 'idle', 'since' => '2026-12-12T14:00:00+08:00']]], $now);
+        ok($old[0]['side'] === '' && $old[0]['state'] === 'needs you' && $old[0]['card'] === 9, json_encode($old));
     },
 ];
 
