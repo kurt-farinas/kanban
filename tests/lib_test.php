@@ -543,7 +543,7 @@ $tests = [
         ok($got === [$rowB], json_encode($got));
         $got = finished_cards($db, $ago('-2 days'));
         ok($got === [$rowB, $rowA], json_encode($got));
-        move_card($db, $a, 'live', 'user', 0); // reordered inside Live: not newly finished
+        move_card($db, $a, 'live', 'user', 1); // reordered inside Live, after B: not newly finished
         $got = finished_cards($db, $ago('-1 hour'));
         ok($got === [$rowB], 'a reorder in Live counted: ' . json_encode($got));
         throws(fn() => finished_cards($db, 'soon'), 'since soon');
