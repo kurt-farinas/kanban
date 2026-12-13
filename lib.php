@@ -849,6 +849,23 @@ function open_cards(PDO $db): array
         FROM cards c JOIN projects p ON p.id = c.project_id WHERE c.col <> 'live' ORDER BY c.updated_at DESC, c.id DESC")->fetchAll();
 }
 
+// Cards in Live that got there since $since ("YYYY-MM-DD HH:MM:SS"), newest first (board.php finished, the inbox's
+// 8 AM message). A reorder inside Live also logs a "moved": it is not newly finished.
+function finished_cards(PDO $db, string $since): array
+{
+    $t = DateTime::createFromFormat('!Y-m-d H:i:s', $since);
+    if (!$t || $t->format('Y-m-d H:i:s') !== $since) {
+        throw new InvalidArgumentException("Expected a time as YYYY-MM-DD HH:MM:SS, got '$since'.");
+    }
+    $st = $db->prepare("SELECT c.id, p.name AS project, c.title
+        FROM events e JOIN cards c ON c.id = e.card_id JOIN projects p ON p.id = c.project_id
+        WHERE c.col = 'live' AND e.created_at >= ?
+            AND (e.action = 'live' OR (e.action = 'moved' AND e.detail LIKE '%→ live' AND e.detail <> 'live → live'))
+        GROUP BY c.id, p.name, c.title ORDER BY MAX(e.created_at) DESC, MAX(e.id) DESC");
+    $st->execute([$since]);
+    return $st->fetchAll();
+}
+
 function claude_link(array $card, string $folder): ?string
 {
     $prompt = claude_prompt($card);

@@ -114,6 +114,15 @@ After a restart, a notification says how many sessions stopped. Create its task 
 schtasks /Create /SC ONLOGON /TN "Claude inbox boot" /TR "wscript.exe C:\xampp\htdocs\kanban\autostart\inbox-boot.vbs"
 ```
 
+A second task opens the inbox window at 7:55 every day and at 14:55 on Fridays when it is closed, so the 8 AM message and the Friday jobs have somewhere to run. Create it once, from PowerShell:
+
+```
+$a = New-ScheduledTaskAction -Execute wscript.exe -Argument '"C:\xampp\htdocs\kanban\autostart\inbox-boot.vbs" inbox-open.ps1'
+$t = (New-ScheduledTaskTrigger -Daily -At 7:55), (New-ScheduledTaskTrigger -Weekly -DaysOfWeek Friday -At 14:55)
+$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+Register-ScheduledTask -TaskName 'Claude inbox open' -Action $a -Trigger $t -Settings $s
+```
+
 ## Keyboard
 
 Shortcuts do nothing while you type in a box or a popup is open.
