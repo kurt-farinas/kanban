@@ -1,5 +1,17 @@
 # Decisions
 
+## 2026-12-13 — Free memory decides how many Claude sessions run
+
+- **Locked.** Decided by the owner.
+- With 4 GB or more free, the next planner, builder or small job starts. With less, it waits while another one works. There is no fixed number of sessions.
+- Features that change the same files still wait for each other.
+- Reason: a limit of two held up work while the PC still had room.
+
+## 2026-12-13 — The inbox runs on Sonnet 5.5 at effort high
+
+- **Locked.** Decided by the owner.
+- Reason: in a side-by-side test it nearly tied with Opus 5.5, for about half the usage.
+
 ## 2026-12-13 — The board is storage only
 
 - **Locked.** Decided by the owner.
