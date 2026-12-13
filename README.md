@@ -35,6 +35,7 @@ php board.php move <id> <column> [pos]    # todo, planning, building, review, te
 php board.php block <id> "<question>"
 php board.php unblock <id>
 php board.php find "<text>"
+php board.php list                        # JSON of every card not in Live, newest first: id, project, title, col, reason, updated
 php board.php status <id> "<text>"        # what Claude is doing now; "" clears
 php board.php note <id> "<text>"
 php board.php notes <id>                  # oldest first
@@ -50,9 +51,9 @@ Upgrading from v1: back up, then `C:\xampp\mysql\bin\mysql.exe -uroot kanban < m
 
 To have Claude keep the board current, add a rule to your `~/.claude/CLAUDE.md` telling it to run these commands as work moves on.
 
-## Working dot (hooks)
+## Working dot (hooks, optional)
 
-A card shows a pulsing dot while a Claude Code session works on it. Claude Code hooks run `hooks/claude_hook.php`, which links a session to card N when the prompt starts with one of the board's messages (`Build card #N`, …) or when Claude runs `board.php status N`, and turns the dot and status off when the session stops (or after 30 min unseen). Add one entry per event to `~/.claude/settings.json`, next to any hooks you already have:
+A card shows a pulsing dot while a Claude Code session works on it. Claude Code hooks run `hooks/claude_hook.php`, which links a session to card N when the prompt starts with one of the board's messages (`Build card #N`, …) or when Claude runs `board.php status N`, and turns the dot and status off when the session stops (or after 30 min unseen). The dot and the Needs you count are optional. For the daily backup alone, add only the `Stop` entry. Add one entry per event to `~/.claude/settings.json`, next to any hooks you already have:
 
 ```json
 "hooks": {
@@ -67,9 +68,7 @@ A card shows a pulsing dot while a Claude Code session works on it. Claude Code 
 
 The same events also keep the **Needs you** count on the top bar: how many Claude sessions seen in the last day wait on you (a question at the end of a reply, a failed turn, or a permission prompt, which the Notification entry reports). Click it to show only the cards those sessions work on. Needs `migrations/011_session_watch.sql`, `012` and `013`.
 
-A new desktop chat started inside a project's folder (or a worktree in it), not from the board, gets a card of its own on its first message: titled from that message, in To do, linked to the chat. The hook tells Claude the card number so it renames and uses that card instead of adding another. Each chat gets this once, even if you delete the card. Needs `migrations/010_chat_seen.sql`.
-
-The hook always exits 0 and prints nothing except that new-card note, so a stopped MySQL never gets in Claude's way.
+The hook always exits 0 and prints nothing, so a stopped MySQL never gets in Claude's way.
 
 Blocking a card (from the page or `board.php block`) also shows a Windows notification, "Card #N needs you", through `notify/toast.ps1`. Set the environment variable `KANBAN_NO_NOTIFY` to turn it off.
 

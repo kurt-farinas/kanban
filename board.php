@@ -1,11 +1,11 @@
 <?php
-// CLI for Claude: php board.php add|title|move|block|unblock|find|status|note|notes|plan|section|sections|projects|report|sync|backup ...
+// CLI for Claude: php board.php add|title|move|block|unblock|find|list|status|note|notes|plan|section|sections|projects|report|sync|backup ...
 require __DIR__ . '/config.php';
 require __DIR__ . '/lib.php';
 
 const USAGE = 'Usage: php board.php add "<title>" <project> [section] | move <id> <column> [position]'
     . ' | block <id> "<reason>" | unblock <id> | find "<text>"'
-    . ' | title <id> "<text>" | status <id> "<text>" | note <id> "<text>" | notes <id> | plan <id> <path>'
+    . ' | list | title <id> "<text>" | status <id> "<text>" | note <id> "<text>" | notes <id> | plan <id> <path>'
     . ' | section <id> "<name>"|none | sections <project> | projects | report <project> <from> <to> | sync | backup';
 
 function int_arg(?string $s): int
@@ -95,6 +95,9 @@ try {
             foreach (find_cards($db, $a) as $r) {
                 echo "#{$r['id']} [{$r['col']}] {$r['project']}: {$r['title']}\n";
             }
+            break;
+        case 'list':
+            echo json_encode(open_cards($db), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), "\n";
             break;
         case 'status':
             set_status($db, int_arg($a), $b, 'claude');
