@@ -1,5 +1,11 @@
 # Decisions
 
+## 2026-12-13 — Only work the owner asked for starts by itself
+
+- **Locked.** Decided by the owner.
+- Going live, payroll, member data, messages in the owner's name and signing in are never automatic.
+- Reason: automation may save the owner the asking, not take a decision for them.
+
 ## 2026-12-13 — Free memory decides how many Claude sessions run
 
 - **Locked.** Decided by the owner.

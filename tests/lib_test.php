@@ -526,6 +526,28 @@ $tests = [
             ['id' => $a, 'project' => 'Alpha', 'title' => 'A', 'col' => 'todo', 'reason' => null, 'updated' => '2026-01-01 10:00:00'],
         ], json_encode(open_cards($db)));
     },
+    'finished_cards_lists_cards_live_since' => function (PDO $db) {
+        $a = add_card($db, 'A', 'Alpha', 'user');
+        $b = add_card($db, 'B', 'Beta', 'user');
+        $c = add_card($db, 'C', 'Alpha', 'user');
+        add_card($db, 'D', 'Alpha', 'user');
+        move_card($db, $a, 'live', 'user');
+        $db->exec("UPDATE events SET created_at = NOW() - INTERVAL 1 DAY WHERE card_id = $a AND action = 'moved'");
+        move_card($db, $b, 'live', 'user');
+        move_card($db, $c, 'live', 'user');
+        move_card($db, $c, 'test', 'user');
+        $ago = fn(string $when) => date('Y-m-d H:i:s', strtotime($db->query('SELECT NOW()')->fetchColumn() . " $when"));
+        $rowA = ['id' => $a, 'project' => 'Alpha', 'title' => 'A'];
+        $rowB = ['id' => $b, 'project' => 'Beta', 'title' => 'B'];
+        $got = finished_cards($db, $ago('-1 hour'));
+        ok($got === [$rowB], json_encode($got));
+        $got = finished_cards($db, $ago('-2 days'));
+        ok($got === [$rowB, $rowA], json_encode($got));
+        move_card($db, $a, 'live', 'user', 0); // reordered inside Live: not newly finished
+        $got = finished_cards($db, $ago('-1 hour'));
+        ok($got === [$rowB], 'a reorder in Live counted: ' . json_encode($got));
+        throws(fn() => finished_cards($db, 'soon'), 'since soon');
+    },
     'has_chat_only_for_desktop_chats' => function (PDO $db) {
         $term = add_card($db, 'T', 'Alpha', 'user');
         $desk = add_card($db, 'D', 'Alpha', 'user');
