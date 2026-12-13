@@ -94,6 +94,27 @@ Restore a backup (this replaces the board's current data):
 C:\xampp\mysql\bin\mysql.exe -uroot kanban < "%USERPROFILE%\KanbanBackups\kanban-YYYY-MM-DD.sql"
 ```
 
+## Claude inbox
+
+For two Claude accounts: you type in one chat (`/inbox`) and every planner, builder and small job runs on the other account in the background, in either of two Claude setups there (config folders named `~/.claude-<setup>`). The scripts live in the `bin` folder of the first setup and the skill in `~/.claude/skills/inbox`, not in this repo.
+
+The **Inbox** link on the top bar shows each session of both setups, with its side and card:
+
+| State | Meaning |
+|---|---|
+| working | Busy. |
+| needs you | Waiting for an answer, or a planner or small job that ended its turn. |
+| in its own window | Opened by hand: the inbox cannot answer it. Type `/bg` in that window to hand it over. |
+| finished | Nothing to do. |
+
+A small-job brief starts with `Fix card #N (<project>): <title>.`, which links that session to the card like the board's own prompts do.
+
+After a restart, a notification says how many sessions stopped. Create its task once, from an administrator PowerShell or command prompt (Windows skips it on battery power unless you untick that in Task Scheduler):
+
+```
+schtasks /Create /SC ONLOGON /TN "Claude inbox boot" /TR "wscript.exe C:\xampp\htdocs\kanban\autostart\inbox-boot.vbs"
+```
+
 ## Keyboard
 
 Shortcuts do nothing while you type in a box or a popup is open.

@@ -523,6 +523,7 @@ function cardEl(c) {
     card.append(title);
     if (c.status) card.append(el('div', 'status', c.status));
     const tags = el('div', 'tags');
+    tags.append(el('span', 'card-id', `#${c.id}`)); // the number Claude mentions in chat
     const pill = el('span', 'pill', c.project);
     pill.dataset.color = c.color;
     tags.append(pill);

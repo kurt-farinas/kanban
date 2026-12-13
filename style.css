@@ -119,6 +119,15 @@ body.offline .card-actions { display: none; }
 }
 
 .bar-btn:hover, .bar-btn[aria-expanded="true"] { color: var(--text); border-color: var(--accent); }
+a.bar-btn { text-decoration: none; }
+
+/* Inbox page: one row per Max session, amber when it waits on the owner. */
+.inbox { padding: 16px 20px; }
+.inbox table { border-collapse: collapse; }
+.inbox th, .inbox td { padding: 6px 16px 6px 0; text-align: left; border-bottom: 1px solid var(--border); }
+.inbox th { color: var(--muted); font-weight: 500; }
+.inbox tr.needs td { color: var(--warn); }
+
 /* Claude sessions waiting on the owner: amber like the backup chip. */
 .bar-btn-alert, .bar-btn-alert:hover { color: var(--warn); background: var(--warn-soft); border-color: var(--warn); }
 
@@ -653,6 +662,7 @@ button:disabled { opacity: 0.6; cursor: default; }
 .card.compact .compact-meta .live-since, .card.compact .compact-meta .card-actions { margin-left: auto; }
 .card.compact:hover .live-since, .card.compact:focus-within .live-since { display: none; }
 .card.compact .card-id, .card.compact .live-since { flex: none; font-size: 12px; color: var(--muted); }
+.tags .card-id { align-self: center; font-size: 12px; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
 .proj-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
 .proj-dot[data-color="purple"] { background: rgb(127, 119, 221); }
 .proj-dot[data-color="teal"] { background: rgb(29, 158, 117); }

@@ -1025,9 +1025,10 @@ function notify(string $title, string $body): void
 // Claude Code hooks (hooks/claude_hook.php) keep sessions = which Claude session works on which card.
 function card_from_prompt(string $prompt): ?int
 {
-    // Only the prompts the board builds (claude_prompt, plan_prompt): a prompt that merely mentions a card must not link.
+    // Only the prompts the board builds (claude_prompt, plan_prompt) and the inbox's small-job brief ("Fix card"):
+    // a prompt that merely mentions a card must not link.
     // Older wordings stay so chats opened before 2026-11-14 still link ("／" is the app's rewrite of a leading "/").
-    $verbs = '(?:\/|／)feature-planner Plan card|Plan card|Build card|Review card|Deploy card|Update the plan for card'
+    $verbs = '(?:\/|／)feature-planner Plan card|Plan card|Build card|Fix card|Review card|Deploy card|Update the plan for card'
         . '|Build the plan for card|Review the code for card';
     return preg_match("/^\s*(?:$verbs) #(\d{1,9})\b/", $prompt, $m) ? (int) $m[1] : null;
 }
@@ -1370,4 +1371,38 @@ function backup_if_due(PDO $db): bool
     }
     pclose(popen('start "" /B wscript.exe ' . escapeshellarg(__DIR__ . '/autostart/backup.vbs'), 'r'));
     return true;
+}
+
+// --- Inbox page: what the inbox watcher last saw (inbox-watch.ps1 writes ~/.claude-<setup>/inbox/status.json) ---
+
+// Null = the watcher is not running: no file, or none written for 2 minutes.
+function inbox_rows(?array $status, int $now): ?array
+{
+    if (!$status || $now - (int) strtotime($status['updatedAt'] ?? '') >= 120) {
+        return null;
+    }
+    // Sessions named inbox* are the inbox's own window.
+    $sessions = array_filter($status['sessions'] ?? [], fn(array $s) => stripos((string) $s['name'], 'inbox') !== 0);
+    return array_values(array_map(function (array $s) use ($now) {
+        $origin = $s['origin'] ?? $s['name']; // the name it was started with, if it renamed itself
+        $is = $s['status'] ?? $s['state'] ?? '';
+        // A watcher from before round 2 sends no side, role or card.
+        $role = $s['role'] ?? null;
+        return [
+            'name' => $s['name'],
+            'side' => $s['side'] ?? '',
+            'state' => match (true) {
+                $role === 'window' => 'in its own window',
+                in_array($is, ['busy', 'running', 'working'], true) => 'working',
+                $is === 'waiting' => 'needs you',
+                // "resting" = a hub Claude retired while it waited for an answer.
+                $role === 'hub' && in_array($is, ['idle', 'resting', 'blocked'], true) => 'needs you',
+                $role === null && (($s['state'] ?? '') === 'blocked' || str_starts_with($origin, 'planner-')) => 'needs you',
+                default => 'finished',
+            },
+            'card' => array_key_exists('card', $s) ? $s['card']
+                : (preg_match('/^(?:planner|builder)-(\d+)/', $origin, $m) ? (int) $m[1] : null),
+            'minutes' => max(0, intdiv($now - (int) strtotime($s['since'] ?? ''), 60)),
+        ];
+    }, $sessions));
 }
