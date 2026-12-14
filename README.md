@@ -32,6 +32,7 @@ Database settings other than XAMPP's default (`root`, no password) go in `config
 php board.php add "<title>" <project> [section]  # prints #id
 php board.php title <id> "<text>"         # rename a card
 php board.php move <id> <column> [pos]    # todo, planning, building, review, test, live
+php board.php delete <id>                 # the card and its notes, for good
 php board.php block <id> "<question>"
 php board.php unblock <id>
 php board.php find "<text>"
