@@ -1,9 +1,9 @@
 <?php
-// CLI for Claude: php board.php add|title|move|block|unblock|find|list|finished|status|note|notes|plan|section|sections|projects|report|sync|backup ...
+// CLI for Claude: php board.php add|title|move|delete|block|unblock|find|list|finished|status|note|notes|plan|section|sections|projects|report|sync|backup ...
 require __DIR__ . '/config.php';
 require __DIR__ . '/lib.php';
 
-const USAGE = 'Usage: php board.php add "<title>" <project> [section] | move <id> <column> [position]'
+const USAGE = 'Usage: php board.php add "<title>" <project> [section] | move <id> <column> [position] | delete <id>'
     . ' | block <id> "<reason>" | unblock <id> | find "<text>"'
     . ' | list | finished "<YYYY-MM-DD HH:MM:SS>" | title <id> "<text>" | status <id> "<text>" | note <id> "<text>" | notes <id> | plan <id> <path>'
     . ' | section <id> "<name>"|none | sections <project> | projects | report <project> <from> <to> | sync | backup';
@@ -79,6 +79,9 @@ try {
         case 'move':
             need($a, $b);
             move_card($db, int_arg($a), $b, 'claude', $c === null ? null : int_arg($c));
+            break;
+        case 'delete': // the card and its notes, for good (a card Kurt drops)
+            delete_card($db, int_arg($a), 'claude');
             break;
         case 'block':
             need($a, $b);

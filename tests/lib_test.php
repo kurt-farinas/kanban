@@ -1388,6 +1388,21 @@ $tests = [
             ['name' => 'planner-9', 'status' => 'idle', 'since' => '2026-12-12T14:00:00+08:00']]], $now);
         ok($old[0]['side'] === '' && $old[0]['state'] === 'needs you' && $old[0]['card'] === 9, json_encode($old));
     },
+    'cli_delete_drops_the_card' => function (PDO $db) {
+        $id = add_card($db, 'A', 'Alpha', 'user');
+        // board.php takes its database from config.local.php beside it: a copy, pointed at the test database.
+        $dir = sys_get_temp_dir() . '/kanban-cli-' . getmypid();
+        @mkdir($dir);
+        foreach (['board.php', 'config.php', 'lib.php'] as $f) {
+            copy(dirname(__DIR__) . "/$f", "$dir/$f");
+        }
+        file_put_contents("$dir/config.local.php", '<?php return ' . var_export(['db' => 'kanban_test'] + db_config(), true) . ';');
+        exec('"' . PHP_BINARY . "\" \"$dir/board.php\" delete $id 2>&1", $out, $code);
+        array_map('unlink', glob("$dir/*.php"));
+        rmdir($dir);
+        ok($code === 0, implode(' ', $out));
+        ok($db->query("SELECT COUNT(*) FROM cards WHERE id = $id")->fetchColumn() == 0, 'card still there');
+    },
 ];
 
 $server = db('');
