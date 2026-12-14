@@ -1,5 +1,12 @@
 # Decisions
 
+## 2026-12-14 — Low memory delays test runs, it does not stop them
+
+- **Locked.** Decided by the owner.
+- Claude Code no longer stops background runs when memory is low. A test run waits for 2 GB free before it starts, and a stopped run is started again without asking.
+- A project's local database is stopped after a card goes live, when nothing else is using it.
+- Reason: stopped runs came back to the owner as questions.
+
 ## 2026-12-13 — Only work the owner asked for starts by itself
 
 - **Locked.** Decided by the owner.
