@@ -1,5 +1,14 @@
 # Deployments
 
+## 2026-12-17 14:13 — 88c9509 + inbox scripts (files) — Gemini jobs by one command, in status, with rules (part 1)
+- By: Claude (planner-448), requested by the owner (Q321)
+- Card: #448
+- Code: kanban b1a408d → 88c9509 (PR #8, `DECISIONS.md` only); 13 files copied from staging `staged-448` (6 new: `bin\gemini.ps1`, `bin\tests\gemini.tests.ps1`, 3 `briefs\gemini-*-template.md`, `~\.claude\gemini-rules.md`; 7 changed: `bin\inbox-status.ps1`, `bin\tests\inbox-watch.tests.ps1`, `briefs\planner-brief-template.md`, both CLAUDE.md files, the inbox and feature-planner skills). Not committed in the inbox scripts' own repository: it already held another session's uncommitted change to `inbox-status.ps1`
+- Migrations: none
+- Backup: ~/.claude-pmpc/bin/backup-2026-12-17-448/golive-1413 (the 7 changed files, as they were just before the copy)
+- Data changes: none. Undo: copy the 7 backup files back to their places and delete the 6 new files
+- Verified: live `gemini.tests.ps1` PASS 44/44; staged inbox-watch tests PASS 292/292 (same count as live); status runs with no errors before and after, shows "#448: Gemini writing code" while a job runs and "Gemini: 24% of its week left"; the inbox watcher still runs; smoke job `448-smoke` (gemini-4-neon-high) wrote ok.txt "OK", a reply in the same conversation added "DONE"
+
 ## 2026-12-14 13:11 — db92dee + 0f79c08 — 8 AM follow-ups and weekly idle-card clean-up
 - By: Claude (fix-422), requested by the owner (Q90)
 - Card: #422
