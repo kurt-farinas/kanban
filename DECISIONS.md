@@ -1,5 +1,12 @@
 # Decisions
 
+## 2026-12-17 — The planner picks Gemini or Claude for each card; Gemini never sees real member or payroll data
+
+- **Locked.** Decided by the owner (card #448, Q2 and Q281).
+- The planner decides for each card whether Gemini builds it, and says why in one line in the plan's Handoff. "Gemini builds #N" from the owner settles it.
+- Gemini may change code in any project, payroll code included, but never sees real member or payroll data: no passwords or settings files, databases, exports, private folders, Google Sheets or screenshots with real names. It works only in a worktree or its job folder. Claude runs every test and reviews every Gemini change.
+- Reason: Gemini has its own usage limit and builds pages and small features well, while member and payroll data stays out of it. Rules page: `C:\Users\Kurtong\.claude\gemini-rules.md`.
+
 ## 2026-12-14 — Low memory delays test runs, it does not stop them
 
 - **Locked.** Decided by the owner.
