@@ -1,5 +1,11 @@
 # Decisions
 
+## 2026-12-18 — New Claude sessions start at 2 GB free memory, not 4 GB
+
+- **Locked.** Decided by the owner (card #464). Replaces the 4 GB number of 2026-12-13; the rest of that decision stays.
+- With 2 GB or more free, the next planner, builder or small job starts, also beside a busy one. With less, it waits while another one works.
+- Reason: fast workers matter more than a smooth PC. On 2026-12-17, 8 builders waited about 218 minutes in total while more than 2 GB was free.
+
 ## 2026-12-17 — The planner picks Gemini or Claude for each card; Gemini never sees real member or payroll data
 
 - **Locked.** Decided by the owner (card #448, Q2 and Q281).
@@ -23,7 +29,7 @@
 ## 2026-12-13 — Free memory decides how many Claude sessions run
 
 - **Locked.** Decided by the owner.
-- With 4 GB or more free, the next planner, builder or small job starts. With less, it waits while another one works. There is no fixed number of sessions.
+- (The number is 2 GB since 2026-12-18, card #464.) With 4 GB or more free, the next planner, builder or small job starts. With less, it waits while another one works. There is no fixed number of sessions.
 - Features that change the same files still wait for each other.
 - Reason: a limit of two held up work while the PC still had room.
 
