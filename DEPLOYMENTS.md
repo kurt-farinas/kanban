@@ -1,5 +1,14 @@
 # Deployments
 
+## 2026-12-18 15:49 — c11593c (inbox scripts) + rule files — Faster workers: start at 2 GB, copy PHP packages, Verve browser runs on the finished build
+- By: Claude (planner-464), requested by the owner
+- Card: #464
+- Code: inbox scripts d8e726e → c11593c (their own repository, no remote); both CLAUDE.md files and the planner and small-job brief templates; `DECISIONS.md` here
+- Migrations: none
+- Backup: ~/.claude-pmpc/backups/464-2026-12-18 (the 6 changed files as they were)
+- Data changes: none. Undo: run `undo.ps1` in the backup folder
+- Verified: inbox tests PASS 306/306 on the copy before the switch; the live scripts and rules read back with the new number; status runs with no errors before and after; the package copier filled a real project folder in 29 seconds (installing took 6 to 26 minutes). Not seen yet: a real builder starting between 2 and 4 GB
+
 ## 2026-12-17 14:13 — 88c9509 + inbox scripts (files) — Gemini jobs by one command, in status, with rules (part 1)
 - By: Claude (planner-448), requested by the owner (Q321)
 - Card: #448
