@@ -1,5 +1,11 @@
 # Decisions
 
+## 2026-12-22 — New or redesigned pages: the owner picks from 2 or 3 options with real references
+
+- **Locked.** Decided by the owner (card #499).
+- Before the plan goes to him for approval, a clickable page shows 2 or 3 options side by side, each with real reference screens and links. He picks one.
+- Reason: "there are times that i need a visual when coming up with ideas like ui design, i need to see it. i need references."
+
 ## 2026-12-22 — Every change people can see in PIS, Store, Verve and DTR is clicked through first
 
 - **Locked.** Decided by the owner (card #499, Q918 B; DTR added the same day: "nah add dtr too why not").

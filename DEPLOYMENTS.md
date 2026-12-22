@@ -7,6 +7,7 @@
 - Migrations: none
 - Backup: ~/.claude-pmpc/backup-499 (the 14 files as they were; `new/` holds what went live)
 - Data changes: none. Undo: the commands in `RESTORE.md` in the backup folder (tried on a copy)
+- Added at 15:45 the same day (planner-499): the design options step, in both CLAUDE.md files and both feature-planner skills. Checked by reading only
 - Verified: fresh Max and Verve sessions gave the right steps for a PIS, a DTR and a Verve change; in a test attack the transcripts show claude-opus-5-6 and claude-opus-5-5, and both named the fake test, the missing step and the extra; both CLAUDE.md files are smaller than before; no line tells anyone to use Fable
 
 ## 2026-12-18 15:49 — c11593c (inbox scripts) + rule files — Faster workers: start at 2 GB, copy PHP packages, Verve browser runs on the finished build
