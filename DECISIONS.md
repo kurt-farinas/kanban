@@ -1,5 +1,32 @@
 # Decisions
 
+## 2026-12-22 — New or redesigned pages: the owner picks from 2 or 3 options with real references
+
+- **Locked.** Decided by the owner (card #499).
+- Before the plan goes to him for approval, a clickable page shows 2 or 3 options side by side, each with real reference screens and links. He picks one.
+- Reason: "there are times that i need a visual when coming up with ideas like ui design, i need to see it. i need references."
+
+## 2026-12-22 — Every change people can see in PIS, Store, Verve and DTR is clicked through first
+
+- **Locked.** Decided by the owner (card #499, Q918 B; DTR added the same day: "nah add dtr too why not").
+- Before the merge question, Claude clicks through the change like a real user, on a practice copy with made-up data. The owner sees the pictures before saying yes.
+- It starts for each app when its click-through guide (`verify-<app>`) is on the app's default branch. Until then, only bigger features are clicked through there, as before.
+- **Delegated:** a fresh helper does the clicking, never the session that wrote the change.
+- Reason: tests can pass while the screen is wrong. How it works: `C:\Users\Kurtong\.claude\qa-pass.md`.
+
+## 2026-12-22 — Opus 5.6 replaces Fable everywhere
+
+- **Locked.** Decided by the owner (card #499, Q915).
+- No session uses Fable, for any job. Opus 5.6 does what Fable did.
+- **Delegated:** Opus 5.6 and Opus 5.5 together try to break a change. Opus 5.5 gives the second opinion when the one asking runs on Opus 5.6.
+- Reason: Opus 5.6 costs half as much as Fable. This replaces the Fable audit of 2026-12-04.
+
+## 2026-12-22 — The tidy check runs only when the owner asks
+
+- **Locked.** Decided by the owner (card #499, Q920 A).
+- It shows at most 5 ideas for simpler code, changes nothing until the owner picks, and starts with PIS.
+- Reason: the owner decides when time goes to tidying instead of new work.
+
 ## 2026-12-18 — New Claude sessions start at 2 GB free memory, not 4 GB
 
 - **Locked.** Decided by the owner (card #464). Replaces the 4 GB number of 2026-12-13; the rest of that decision stays.

@@ -1,5 +1,15 @@
 # Deployments
 
+## 2026-12-22 11:30 — rule files (no commit) — Test like a user: the new rules (part 1)
+- By: Claude (builder-499, checked by planner-499), requested by the owner (Q921 A)
+- Card: #499
+- Code: 20 files outside this repository. 14 changed: both CLAUDE.md files, `gemini-rules.md`, `qa-pass.md`, the feature-planner, quickfix and e2e-test-suite skills (both setups), the inbox skill, 3 brief templates. 6 new: `attack-opus-5-6` and `attack-opus-5-5` agents and the `tidy-check` skill (both setups). `DECISIONS.md` here
+- Migrations: none
+- Backup: ~/.claude-pmpc/backup-499 (the 14 files as they were; `new/` holds what went live)
+- Data changes: none. Undo: the commands in `RESTORE.md` in the backup folder (tried on a copy)
+- Added at 15:45 the same day (planner-499): the design options step, in both CLAUDE.md files and both feature-planner skills. Checked by reading only
+- Verified: fresh Max and Verve sessions gave the right steps for a PIS, a DTR and a Verve change; in a test attack the transcripts show claude-opus-5-6 and claude-opus-5-5, and both named the fake test, the missing step and the extra; both CLAUDE.md files are smaller than before; no line tells anyone to use Fable
+
 ## 2026-12-18 15:49 — c11593c (inbox scripts) + rule files — Faster workers: start at 2 GB, copy PHP packages, Verve browser runs on the finished build
 - By: Claude (planner-464), requested by the owner
 - Card: #464
