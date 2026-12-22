@@ -1,11 +1,10 @@
 # Decisions
 
-## 2026-12-22 — Every change people can see in PIS, Store and Verve is clicked through first
+## 2026-12-22 — Every change people can see in PIS, Store, Verve and DTR is clicked through first
 
-- **Locked.** Decided by the owner (card #499, Q918 B).
+- **Locked.** Decided by the owner (card #499, Q918 B; DTR added the same day: "nah add dtr too why not").
 - Before the merge question, Claude clicks through the change like a real user, on a practice copy with made-up data. The owner sees the pictures before saying yes.
-- It starts for each app when its click-through guide (`verify-<app>`) is on the app's default branch. DTR gets no guide.
-- **Assumption** (not confirmed by the owner): in DTR, bigger features are still clicked through, as before.
+- It starts for each app when its click-through guide (`verify-<app>`) is on the app's default branch. Until then, only bigger features are clicked through there, as before.
 - **Delegated:** a fresh helper does the clicking, never the session that wrote the change.
 - Reason: tests can pass while the screen is wrong. How it works: `C:\Users\Kurtong\.claude\qa-pass.md`.
 
