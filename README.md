@@ -37,6 +37,7 @@ php board.php block <id> "<question>"
 php board.php unblock <id>
 php board.php find "<text>"
 php board.php list                        # JSON of every card not in Live, newest first: id, project, title, col, reason, updated
+php board.php finished "<YYYY-MM-DD HH:MM:SS>"  # JSON of the cards that went Live since then, newest first
 php board.php status <id> "<text>"        # what Claude is doing now; "" clears
 php board.php note <id> "<text>"
 php board.php notes <id>                  # oldest first
@@ -46,9 +47,10 @@ php board.php sections <project>          # the project's sections, in report or
 php board.php projects                    # every project: name | folder | sections
 php board.php report <project> <from> <to>  # JSON of Done and underway cards per section, dates YYYY-MM-DD
 php board.php sync                        # cards named in new verified DEPLOYMENTS.md entries go Live; prints the count
+php board.php backup                      # today's backup, if there is none yet (see Backups)
 ```
 
-Upgrading from v1: back up, then `C:\xampp\mysql\bin\mysql.exe -uroot kanban < migrations/002_v2.sql`, then the same with `migrations/003_session_active.sql`.
+Upgrading an older board: back up, then run each file in `migrations/` that you have not run yet, once, in number order (002 to 013 today): `C:\xampp\mysql\bin\mysql.exe -uroot kanban < migrations/002_v2.sql`, and so on. The first lines of a file say when it needs something more. A new board needs none of them: `schema.sql` has everything.
 
 To have Claude keep the board current, add a rule to your `~/.claude/CLAUDE.md` telling it to run these commands as work moves on.
 

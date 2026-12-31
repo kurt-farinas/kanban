@@ -56,7 +56,7 @@
 ## 2026-12-13 — Free memory decides how many Claude sessions run
 
 - **Locked.** Decided by the owner.
-- (The number is 2 GB since 2026-12-18, card #464.) With 4 GB or more free, the next planner, builder or small job starts. With less, it waits while another one works. There is no fixed number of sessions.
+- With 2 GB or more free (4 GB until 2026-12-18, card #464), the next planner, builder or small job starts. With less, it waits while another one works. There is no fixed number of sessions.
 - Features that change the same files still wait for each other.
 - Reason: a limit of two held up work while the PC still had room.
 
